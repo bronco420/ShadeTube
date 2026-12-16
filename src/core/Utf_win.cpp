@@ -26,14 +26,29 @@ std::wstring fromUtf16(std::u16string_view units) { return std::wstring(units.be
 static const wchar_t* g_caseLocale = L"tr-TR";
 void setCaseLocale(const wchar_t* localeName) { g_caseLocale = localeName; }
 
+static LCID caseLcid() {
+    if (g_caseLocale && (g_caseLocale[0] == L't' || g_caseLocale[0] == L'T') &&
+        (g_caseLocale[1] == L'r' || g_caseLocale[1] == L'R'))
+        return MAKELCID(MAKELANGID(LANG_TURKISH, SUBLANG_TURKISH_TURKEY), SORT_DEFAULT);
+    return MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), SORT_DEFAULT);
+}
+
 static std::wstring mapCase(std::wstring_view s, DWORD flags) {
     if (s.empty()) return {};
+#ifdef ST_XP
+    const LCID lcid = caseLcid();
+    const int n = LCMapStringW(lcid, flags, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring out(static_cast<size_t>(n), L'\0');
+    LCMapStringW(lcid, flags, s.data(), static_cast<int>(s.size()), out.data(), n);
+    return out;
+#else
     const int n = LCMapStringEx(g_caseLocale, flags | LCMAP_LINGUISTIC_CASING, s.data(), static_cast<int>(s.size()),
                                 nullptr, 0, nullptr, nullptr, 0);
     std::wstring out(static_cast<size_t>(n), L'\0');
     LCMapStringEx(g_caseLocale, flags | LCMAP_LINGUISTIC_CASING, s.data(), static_cast<int>(s.size()), out.data(), n,
                   nullptr, nullptr, 0);
     return out;
+#endif
 }
 
 std::wstring toUpperTr(std::wstring_view s) { return mapCase(s, LCMAP_UPPERCASE); }
@@ -44,21 +59,35 @@ std::wstring toUpperData(std::wstring_view s) {
     // letters in it mean Turkish text: then the Turkish rules.
     if (s.find_first_of(L"ğĞşŞıİçÇöÖüÜ") != std::wstring_view::npos) return toUpperTr(s);
     if (s.empty()) return {};
+#ifdef ST_XP
+    const int n = LCMapStringW(LOCALE_INVARIANT, LCMAP_UPPERCASE, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring out(static_cast<size_t>(n), L'\0');
+    LCMapStringW(LOCALE_INVARIANT, LCMAP_UPPERCASE, s.data(), static_cast<int>(s.size()), out.data(), n);
+    return out;
+#else
     const int n = LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, s.data(), static_cast<int>(s.size()), nullptr, 0,
                                 nullptr, nullptr, 0);
     std::wstring out(static_cast<size_t>(n), L'\0');
     LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, s.data(), static_cast<int>(s.size()), out.data(), n, nullptr,
                   nullptr, 0);
     return out;
+#endif
 }
 
 std::wstring foldForSearch(std::wstring_view s) {
     std::wstring lower = mapCase(s, LCMAP_LOWERCASE);
     // Decompose, then drop combining marks (ü -> u, ş -> s). ı has no decomposition: map explicitly.
+#ifdef ST_XP
+    const int n = FoldStringW(MAP_COMPOSITE, lower.c_str(), static_cast<int>(lower.size()), nullptr, 0);
+    if (n <= 0) return lower;
+    std::wstring decomposed(static_cast<size_t>(n), L'\0');
+    const int m = FoldStringW(MAP_COMPOSITE, lower.c_str(), static_cast<int>(lower.size()), decomposed.data(), n);
+#else
     const int n = NormalizeString(NormalizationKD, lower.c_str(), static_cast<int>(lower.size()), nullptr, 0);
     if (n <= 0) return lower;
     std::wstring decomposed(static_cast<size_t>(n), L'\0');
     const int m = NormalizeString(NormalizationKD, lower.c_str(), static_cast<int>(lower.size()), decomposed.data(), n);
+#endif
     if (m <= 0) return lower;
     decomposed.resize(static_cast<size_t>(m));
     std::wstring out;
@@ -83,14 +112,31 @@ bool equalsIgnoreCase(std::wstring_view a, std::wstring_view b) {
 }
 
 int compareText(std::wstring_view a, std::wstring_view b, bool digitsAsNumbers) {
+#ifdef ST_XP
+    (void)digitsAsNumbers;
+    return CompareStringW(LOCALE_USER_DEFAULT, NORM_IGNORECASE, a.data(), static_cast<int>(a.size()), b.data(),
+                          static_cast<int>(b.size())) -
+           CSTR_EQUAL;
+#else
     const DWORD flags = LINGUISTIC_IGNORECASE | (digitsAsNumbers ? SORT_DIGITSASNUMBERS : 0);
     return CompareStringEx(LOCALE_NAME_USER_DEFAULT, flags, a.data(), static_cast<int>(a.size()), b.data(),
                            static_cast<int>(b.size()), nullptr, nullptr, 0) -
            CSTR_EQUAL;
+#endif
 }
 
 std::string sortKey(std::wstring_view s) {
     if (s.empty()) return {};
+#ifdef ST_XP
+    const DWORD flags = LCMAP_SORTKEY | NORM_IGNORECASE;
+    const int n = LCMapStringW(LOCALE_USER_DEFAULT, flags, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (n <= 0) return toUtf8(foldForSearch(s));
+    std::string key(static_cast<size_t>(n), '\0');
+    if (LCMapStringW(LOCALE_USER_DEFAULT, flags, s.data(), static_cast<int>(s.size()), reinterpret_cast<LPWSTR>(key.data()), n) <= 0)
+        return toUtf8(foldForSearch(s));
+    while (!key.empty() && key.back() == '\0') key.pop_back();
+    return key;
+#else
     const DWORD flags = LCMAP_SORTKEY | LINGUISTIC_IGNORECASE | SORT_DIGITSASNUMBERS;
     const int n = LCMapStringEx(LOCALE_NAME_USER_DEFAULT, flags, s.data(), static_cast<int>(s.size()), nullptr, 0, nullptr, nullptr, 0);
     if (n <= 0) return toUtf8(foldForSearch(s));
@@ -100,6 +146,7 @@ std::string sortKey(std::wstring_view s) {
         return toUtf8(foldForSearch(s));
     while (!key.empty() && key.back() == '\0') key.pop_back();
     return key;
+#endif
 }
 
 std::string fromCodePage(std::string_view bytes, unsigned codePage) {

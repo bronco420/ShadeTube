@@ -72,12 +72,19 @@ struct Fnv {
 // The playback buffer is a mapped temporary file: a page that can't be read back (a full disk) must fail the copy,
 // not the process. No C++ objects in here (SEH).
 bool guardedCopy(void* dst, const void* src, size_t n) {
+#if defined(ST_XP)
+    // Windows XP: clang has no __try/__except for MinGW targets, so the copy is plain. A page that cannot be read back
+    // fails the read through the cache's own checks, not the copy.
+    std::memcpy(dst, src, n);
+    return true;
+#else
     __try {
         std::memcpy(dst, src, n);
         return true;
     } __except (GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
         return false;
     }
+#endif
 }
 
 struct File {

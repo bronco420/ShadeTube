@@ -39,10 +39,13 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
-#else
+#endif
+#if !defined(_WIN32) || defined(ST_XP)
 #include "app/WinCompat_linux.h"
 #include "ui/FileDialog.h"
 
+#endif
+#ifndef _WIN32
 #include <glib.h>   // g_get_user_special_dir
 #endif
 
@@ -805,7 +808,7 @@ void startScrobbleImport(scrobbles::Service service, std::string user, std::vect
 // File picker (IFileOpenDialog, multi-select) owned by the main window. Modal: call it posted (outside a widget event).
 std::vector<std::filesystem::path> pickFiles(const std::wstring& title, const std::wstring& kind, const wchar_t* pattern) {
     std::vector<std::filesystem::path> files;
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
     // Linux: the patterns as a list ("*.zip;*.json"); the first time it starts in Downloads.
     ui::filedialog::Options o;
     o.title = title;
@@ -819,7 +822,9 @@ std::vector<std::filesystem::path> pickFiles(const std::wstring& title, const st
     o.filters = {std::move(kindFilter), {tr(L"Tüm dosyalar"), {L"*"}}};
     static bool first = true;
     if (first)
+        #ifndef _WIN32
         if (const char* downloads = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD)) o.folder = downloads;
+        #endif
     files = ui::filedialog::open(ctx().window, o, true);
     if (!files.empty()) first = false;
     return files;

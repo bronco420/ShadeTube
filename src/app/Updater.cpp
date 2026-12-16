@@ -18,11 +18,19 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#ifndef ST_XP
 #include <bcrypt.h>
+#endif
 #else
 #include <glib.h>
 #include <cstdlib>
 #include <cwctype>
+#endif
+
+#ifdef ST_XP
+// Windows XP: bcrypt.dll is Vista+, so the download's SHA-256 comes from the OpenSSL libcrypto the XP build links
+// (OpenSSL::Crypto, src/app/CMakeLists.txt).
+#include <openssl/evp.h>
 #endif
 
 #include <algorithm>
@@ -36,7 +44,9 @@
 
 #ifdef _WIN32
 #pragma comment(lib, "version.lib")   // GetFileVersionInfoW / VerQueryValueW
+#ifndef ST_XP
 #pragma comment(lib, "bcrypt.lib")    // SHA-256
+#endif
 #endif
 
 // Linux: the project version (st_install's compile definition), what the exe's VERSIONINFO says on Windows.
@@ -485,6 +495,29 @@ std::string sha256File(const fs::path& file) {
     }
     std::string hex = g_checksum_get_string(sum);   // lowercase
     g_checksum_free(sum);
+    return hex;
+}
+#elif defined(ST_XP)
+// Windows XP: the BCrypt hash providers are Vista+, so the file goes through the OpenSSL libcrypto the XP build links.
+// Same chunked read, same lower-case hex, same failures as the Windows code below.
+std::string sha256File(const fs::path& file) {
+    struct MdCtx {
+        EVP_MD_CTX* c = EVP_MD_CTX_new();
+        ~MdCtx() { EVP_MD_CTX_free(c); }
+    } ctx;
+    if (!ctx.c || EVP_DigestInit_ex(ctx.c, EVP_sha256(), nullptr) != 1) fail(tr(L"SHA-256 kullanılamıyor."));
+    std::ifstream f(file, std::ios::binary);
+    if (!f) fail(i18n::format(tr(L"{} okunamadı."), {file.filename().wstring()}));
+    std::vector<char> buf(1 << 16);
+    while (f) {
+        f.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+        if (const auto n = f.gcount(); n > 0) EVP_DigestUpdate(ctx.c, buf.data(), static_cast<size_t>(n));
+    }
+    unsigned char digest[32];
+    unsigned int n = 0;
+    if (EVP_DigestFinal_ex(ctx.c, digest, &n) != 1 || n != sizeof digest) fail(tr(L"SHA-256 hesaplanamadı."));
+    std::string hex;
+    for (UCHAR b : digest) hex += std::format("{:02x}", b);
     return hex;
 }
 #else

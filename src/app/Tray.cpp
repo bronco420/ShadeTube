@@ -19,6 +19,71 @@ constexpr UINT kCallback = WM_APP + 0x54;   // Shell_NotifyIcon callback message
 constexpr UINT kIconId = 1;
 enum : UINT { kCmdPlay = 1, kCmdNext, kCmdPrev, kCmdShow, kCmdQuit, kCmdPrivate, kCmdSupport };
 
+// Windows XP's shell only knows NOTIFYICONDATA up to V2 (V3 added guidItem, V4 hBalloonIcon); handing it the newer,
+// larger struct makes NIM_ADD fail. XP also has no NIF_SHOWTIP and no NIM_SETVERSION/NIN_SELECT, so the classic
+// WM_LBUTTONUP / WM_RBUTTONUP callbacks are the ones that arrive there.
+#ifdef ST_XP
+constexpr UINT kShowTip = 0;
+#else
+constexpr UINT kShowTip = NIF_SHOWTIP;
+#endif
+
+void initNid(NOTIFYICONDATAW& nid) {
+    ZeroMemory(&nid, sizeof nid);
+#ifdef ST_XP
+    nid.cbSize = NOTIFYICONDATAW_V2_SIZE;
+#else
+    nid.cbSize = sizeof nid;
+#endif
+}
+
+#ifdef ST_XP
+// Windows XP's NOTIFYICONDATAW is the older layout: szTip[64] and szInfo at offset 160 (the modern headers put
+// szTip[128] there and szInfo at 288), and its shell only accepts the sizes it knows. NidXp mirrors the XP struct
+// exactly and is what every Shell_NotifyIcon call gets on XP.
+struct NidXp {
+    DWORD cbSize;
+    HWND hWnd;
+    UINT uID;
+    UINT uFlags;
+    UINT uCallbackMessage;
+    HICON hIcon;
+    WCHAR szTip[64];
+    DWORD dwState;
+    DWORD dwStateMask;
+    WCHAR szInfo[256];
+    UINT uTimeout;
+    WCHAR szInfoTitle[64];
+    DWORD dwInfoFlags;
+};
+static_assert(sizeof(NidXp) == 808, "Windows XP NOTIFYICONDATAW is 808 bytes on 32-bit");
+
+// Copies the modern struct into XP's layout. If the shell still refuses NIM_ADD (it answers FALSE without an error
+// when it does not like cbSize), retries with the 1995 V1 size, which every shell accepts.
+BOOL shellNotify(DWORD action, const NOTIFYICONDATAW& n) {
+    NidXp x{};
+    x.cbSize = sizeof x;
+    x.hWnd = n.hWnd;
+    x.uID = n.uID;
+    x.uFlags = n.uFlags;
+    x.uCallbackMessage = n.uCallbackMessage;
+    x.hIcon = n.hIcon;
+    lstrcpynW(x.szTip, n.szTip, 64);
+    x.dwState = n.dwState;
+    x.dwStateMask = n.dwStateMask;
+    lstrcpynW(x.szInfo, n.szInfo, 256);
+    x.uTimeout = 10000;   // XP only; ignored after it
+    lstrcpynW(x.szInfoTitle, n.szInfoTitle, 64);
+    x.dwInfoFlags = n.dwInfoFlags & (NIIF_ERROR | NIIF_INFO | NIIF_WARNING | NIIF_USER);
+    if (Shell_NotifyIconW(action, reinterpret_cast<NOTIFYICONDATAW*>(&x))) return TRUE;
+    if (action != NIM_ADD) return FALSE;
+    x.cbSize = static_cast<DWORD>(offsetof(NidXp, dwState));   // V1: hWnd, uID, uFlags, callback, hIcon, szTip
+    return Shell_NotifyIconW(action, reinterpret_cast<NOTIFYICONDATAW*>(&x));
+}
+#else
+BOOL shellNotify(DWORD action, const NOTIFYICONDATAW& n) { return Shell_NotifyIconW(action, &n); }
+#endif
+
 // Native popup menus follow the app's dark theme (uxtheme ordinals 135/136: SetPreferredAppMode / FlushMenuThemes,
 // Windows 10 1903+; on 1809 ordinal 135 is AllowDarkModeForApp(BOOL), which the same call enables). Undocumented
 // but stable and widely used; silently skipped when unavailable.
@@ -65,10 +130,10 @@ Tray::Tray(bool darkMenus) : accent_(winshell::kLogoAccent) {
 Tray::~Tray() {
     if (hwnd_) {
         if (added_) {
-            NOTIFYICONDATAW nid{sizeof nid};
+            NOTIFYICONDATAW nid; initNid(nid);
             nid.hWnd = hwnd_;
             nid.uID = kIconId;
-            Shell_NotifyIconW(NIM_DELETE, &nid);
+            shellNotify(NIM_DELETE, nid);
         }
         SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
         DestroyWindow(hwnd_);
@@ -107,39 +172,41 @@ void Tray::refreshIcon() {
     const HICON old = std::exchange(icon_, nullptr);
     loadIcon();
     if (added_) {
-        NOTIFYICONDATAW nid{sizeof nid};
+        NOTIFYICONDATAW nid; initNid(nid);
         nid.hWnd = hwnd_;
         nid.uID = kIconId;
-        nid.uFlags = NIF_ICON | NIF_SHOWTIP;   // NIF_SHOWTIP: see balloon()
+        nid.uFlags = NIF_ICON | kShowTip;   // NIF_SHOWTIP (Vista+) keeps the standard tooltip in balloons
         nid.hIcon = icon_;
-        if (!Shell_NotifyIconW(NIM_MODIFY, &nid)) ST_LOG_WARN("tray", "icon update failed");
+        if (!shellNotify(NIM_MODIFY, nid)) ST_LOG_WARN("tray", "icon update failed");
     }
     if (old) DestroyIcon(old);
 }
 
 bool Tray::add() {
     if (!hwnd_) return false;
-    NOTIFYICONDATAW nid{sizeof nid};
+    NOTIFYICONDATAW nid; initNid(nid);
     nid.hWnd = hwnd_;
     nid.uID = kIconId;
-    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | kShowTip;
     nid.uCallbackMessage = kCallback;
     nid.hIcon = icon_;
     wcsncpy_s(nid.szTip, tip_.c_str(), _TRUNCATE);
-    added_ = Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
+    added_ = shellNotify(NIM_ADD, nid) != FALSE;
     if (!added_) {
         // TaskbarCreated is also broadcast on taskbar DPI changes while our icon still exists: replace it.
-        NOTIFYICONDATAW del{sizeof del};
+        NOTIFYICONDATAW del; initNid(del);
         del.hWnd = hwnd_;
         del.uID = kIconId;
-        if (Shell_NotifyIconW(NIM_DELETE, &del)) added_ = Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
+        if (shellNotify(NIM_DELETE, del)) added_ = shellNotify(NIM_ADD, nid) != FALSE;
     }
     if (!added_) {
         ST_LOG_WARN("tray", "Shell_NotifyIcon(NIM_ADD) failed (error {}); waiting for TaskbarCreated", GetLastError());
         return false;
     }
+#ifndef ST_XP
     nid.uVersion = NOTIFYICON_VERSION_4;   // NIN_SELECT / WM_CONTEXTMENU with anchor coordinates
     if (!Shell_NotifyIconW(NIM_SETVERSION, &nid)) ST_LOG_WARN("tray", "NIM_SETVERSION failed");
+#endif
     ST_LOG_INFO("tray", "Shell_NotifyIcon(NIM_ADD) ok");
     return true;
 }
@@ -149,28 +216,28 @@ void Tray::setTooltip(const std::wstring& tip) {
     if (t == tip_) return;
     tip_ = std::move(t);
     if (!added_) return;
-    NOTIFYICONDATAW nid{sizeof nid};
+    NOTIFYICONDATAW nid; initNid(nid);
     nid.hWnd = hwnd_;
     nid.uID = kIconId;
-    nid.uFlags = NIF_TIP | NIF_SHOWTIP;
+    nid.uFlags = NIF_TIP | kShowTip;
     wcsncpy_s(nid.szTip, tip_.c_str(), _TRUNCATE);
-    Shell_NotifyIconW(NIM_MODIFY, &nid);
+    shellNotify(NIM_MODIFY, nid);
 }
 
 void Tray::setDarkMenus(bool dark) { applyMenuTheme(dark); }
 
 void Tray::balloon(const std::wstring& title, const std::wstring& text, bool error) {
     if (!added_) return;
-    NOTIFYICONDATAW nid{sizeof nid};
+    NOTIFYICONDATAW nid; initNid(nid);
     nid.hWnd = hwnd_;
     nid.uID = kIconId;
     // NIF_SHOWTIP is re-evaluated on every NIM_MODIFY with NOTIFYICON_VERSION_4: leaving it out would suppress
     // the standard tooltip from then on.
-    nid.uFlags = NIF_INFO | NIF_SHOWTIP;
+    nid.uFlags = NIF_INFO | kShowTip;
     wcsncpy_s(nid.szInfoTitle, title.c_str(), _TRUNCATE);
     wcsncpy_s(nid.szInfo, text.c_str(), _TRUNCATE);
     nid.dwInfoFlags = (error ? NIIF_ERROR : NIIF_INFO) | NIIF_RESPECT_QUIET_TIME;
-    if (!Shell_NotifyIconW(NIM_MODIFY, &nid)) ST_LOG_WARN("tray", "balloon failed");
+    if (!shellNotify(NIM_MODIFY, nid)) ST_LOG_WARN("tray", "balloon failed");
 }
 
 void Tray::run(const std::function<void()>& fn) const {
@@ -228,6 +295,20 @@ void Tray::showMenu(POINT anchor) {
 
 LRESULT Tray::handle(UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == kCallback) {
+#ifdef ST_XP
+        // Classic notification protocol: the mouse message is in lParam, the cursor position is not passed.
+        switch (LOWORD(lp)) {
+        case WM_LBUTTONUP:
+        case WM_LBUTTONDBLCLK: run(onActivate); break;
+        case WM_RBUTTONUP: {
+            POINT pt;
+            GetCursorPos(&pt);
+            showMenu(pt);
+            break;
+        }
+        default: break;
+        }
+#else
         switch (LOWORD(lp)) {
         case NIN_SELECT:
         case NIN_KEYSELECT: run(onActivate); break;
@@ -239,6 +320,7 @@ LRESULT Tray::handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         default: break;
         }
+#endif
         return 0;
     }
     if (msg == WM_SETTINGCHANGE && mono_ && lp &&

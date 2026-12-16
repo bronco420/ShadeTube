@@ -13,8 +13,14 @@
 #ifdef _WIN32
 #include <windows.h>
 // <windows.h> must precede <bcrypt.h> / <wincrypt.h>
+#ifndef ST_XP
 #include <bcrypt.h>
+#endif
 #include <wincrypt.h>
+#ifdef ST_XP
+// Windows XP: bcrypt is Vista+, so MD5 comes from OpenSSL's EVP (libcrypto is linked anyway for TLS / "Birlikte dinle").
+#include <openssl/evp.h>
+#endif
 #else
 // Linux: GLib's MD5, core/Secret for what DPAPI does.
 #include "core/Secret.h"
@@ -285,6 +291,19 @@ std::string md5Hex(std::string_view bytes) {
     if (!hexDigest) throw std::runtime_error("MD5 computation failed");
     std::string out(hexDigest);   // lower-case hex, like the CNG branch
     g_free(hexDigest);
+    return out;
+#elif defined(ST_XP)
+    unsigned char digest[16] = {};
+    unsigned int n = 0;
+    if (EVP_Digest(bytes.data(), bytes.size(), digest, &n, EVP_md5(), nullptr) != 1 || n != sizeof digest)
+        throw std::runtime_error("MD5 computation failed");
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(32);
+    for (unsigned char b : digest) {
+        out.push_back(hex[b >> 4]);
+        out.push_back(hex[b & 15]);
+    }
     return out;
 #else
     BCRYPT_ALG_HANDLE alg = nullptr;

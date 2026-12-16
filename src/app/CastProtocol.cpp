@@ -1,6 +1,7 @@
 #include "app/CastProtocol.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cctype>
 #include <cstdio>
 #include <cstring>

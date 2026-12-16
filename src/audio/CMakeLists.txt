@@ -38,9 +38,29 @@ add_library(st_audio STATIC
     MediaFeed.cpp MediaFeed.h                   # cast to device: a track's bytes as served (original / WAV / L16)
     TagWriter.cpp TagWriter.h                   # tag editor core: ID3v2 / FLAC / MP4 read + safe rewrite
 )
-if(WIN32)
+if(WIN32 AND ST_XP)
+    # Windows XP: FFmpeg decodes / resamples, libcurl makes the transfers, miniaudio plays through DirectSound (WinMM as
+    # the fallback). Media Foundation, WASAPI and WinHTTP are all Vista+; the shared DSP and the built-in Opus / Vorbis
+    # decoders are portable and unchanged.
+    pkg_check_modules(ST_FFMPEG REQUIRED IMPORTED_TARGET GLOBAL libavformat libavcodec libswresample libavutil)
+    add_subdirectory(${PROJECT_SOURCE_DIR}/external/miniaudio ${CMAKE_BINARY_DIR}/external/miniaudio EXCLUDE_FROM_ALL)
     target_sources(st_audio PRIVATE
-        ProgressiveBuffer_win.cpp               # WinHTTP, memory-mapped temp file
+        CurlCommon.cpp CurlCommon.h             # libcurl: options, proxy, errors
+        ProgressiveBuffer_xp.cpp                # libcurl, memory-mapped temporary file
+        FfmpegIo.cpp FfmpegIo.h                 # AVIOContext over the buffer
+        Decoder_linux.cpp                       # FFmpeg: libavformat + libavcodec + libswresample
+        MiniaudioOutput.cpp MiniaudioOutput.h   # miniaudio: DirectSound / WinMM / null
+        LiveDecoder_linux.cpp                   # FFmpeg MP3 / MP2 / AAC
+        HttpStream_linux.cpp                    # libcurl ("ICY 200 OK" as a status line)
+    )
+    target_link_libraries(st_audio
+        PUBLIC st_core
+        # ole32 / uuid: DirectSound's device enumeration and CoInitializeEx (miniaudio runtime-links dsound.dll itself).
+        PRIVATE miniaudio PkgConfig::ST_FFMPEG CURL::libcurl OpenSSL::Crypto Threads::Threads ole32 uuid winmm
+                xiph_opusfile xiph_vorbis xiph_opus xiph_ogg)
+elseif(WIN32)
+    target_sources(st_audio PRIVATE
+        ProgressiveBuffer_win.cpp               # WinHTTP, memory-mapped tmp file
         MfByteStream.cpp MfByteStream.h         # IMFByteStream over the buffer
         Decoder_win.cpp                         # MF Source Reader
         WasapiOutput.cpp WasapiOutput.h         # WASAPI event-driven render client (shared / exclusive)

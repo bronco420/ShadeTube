@@ -2,7 +2,9 @@
 
 #include "core/Log.h"
 
+#ifndef _WIN32
 #include <malloc.h>
+#endif
 
 namespace st::gfx {
 
@@ -23,7 +25,13 @@ void Device::release() {
     ST_LOG_INFO("gfx", "baked pictures released (idle)");
 }
 
-void Device::trim() { malloc_trim(0); }
+void Device::trim() {
+#ifdef _WIN32
+    _heapmin();   // hands freed pages back to the system (Windows XP)
+#else
+    malloc_trim(0);
+#endif
+}
 
 int Device::addReleaseHook(std::function<void()> hook) {
     releaseHooks_.emplace_back(++nextHook_, std::move(hook));

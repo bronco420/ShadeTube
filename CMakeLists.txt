@@ -9,6 +9,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Windows (MSVC) is the main platform; Linux (GCC 13+ / Clang, GTK4 + GLib) is being ported module by module (see
 # "Linux modules" below and docs/DEVELOPMENT.md 1 and 3.83).
+option(ST_XP "Build for Windows XP SP2 (32-bit, Cairo/FFmpeg/libcurl/OpenSSL)" OFF)
+
 if(WIN32)
     set(ST_LINUX OFF)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -52,10 +54,25 @@ if(ST_LINUX)
     find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)                                        # hashes, HMAC, AES (bcrypt's job)
 endif()
 
+if(ST_XP)
+    set(ST_XP_SYSROOT "" CACHE PATH "Windows XP sysroot (static cairo / FFmpeg / libcurl / OpenSSL / ...)")
+    if(NOT ST_XP_SYSROOT)
+        message(FATAL_ERROR "ST_XP needs ST_XP_SYSROOT (the prefix the XP libraries were built into).")
+    endif()
+    # pkg-config must look only at the sysroot's .pc files: the host's libraries are the wrong architecture (FFmpeg,
+    # cairo, HarfBuzz, libpng, OpenSSL...). Set before any module's pkg_check_modules() runs.
+    set(ENV{PKG_CONFIG_LIBDIR} "${ST_XP_SYSROOT}/lib/pkgconfig")
+    find_package(Threads REQUIRED)
+    find_package(ZLIB REQUIRED)
+    find_package(OpenSSL REQUIRED COMPONENTS SSL Crypto)
+    find_package(CURL REQUIRED)
+    find_package(PkgConfig REQUIRED)
+endif()
+
 # ---- YoutubeExplode (the user's C++ port) ----------------------------------------------------
 set(YTE_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(YTE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-if(WIN32)
+if(WIN32 AND NOT ST_XP)
     set(YTE_HTTP_BACKEND "WINHTTP" CACHE STRING "" FORCE)
 else()
     set(YTE_HTTP_BACKEND "CURL" CACHE STRING "" FORCE)
@@ -100,6 +117,15 @@ else()
         target_compile_options(st_options INTERFACE
             "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/src/compat/mac/MacCompat.h>")
     endif()
+    if(ST_XP)
+        target_compile_definitions(st_options INTERFACE
+            UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS
+            _WIN32_WINNT=0x0501 WINVER=0x0501 __MSVCRT_VERSION__=0x0700 ST_XP=1
+            # The XP sysroot libraries are static: without these their headers mark every symbol dllimport.
+            CAIRO_WIN32_STATIC_BUILD LUNASVG_BUILD_STATIC PLUTOVG_BUILD_STATIC)
+        target_compile_options(st_options INTERFACE
+            "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/src/core/XpCompat.h>")
+    endif()
     # Release: drop what nothing references (single, smaller executable); -O2 / -O3 and NDEBUG come from CMake.
     target_compile_options(st_options INTERFACE
         $<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:-ffunction-sections -fdata-sections>)
@@ -114,7 +140,7 @@ endif()
 # Embedding assets/ into an executable (Linux: st_embed_assets(); Windows: the .rc files of src/app and the tests).
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Assets.cmake)
 
-if(WIN32)
+if(WIN32 AND NOT ST_XP)
     # WebView2 (the sign-in window, app/LoginWindow). Downloads the SDK at configure time and links the STATIC loader so
     # the app stays a single self-contained exe. Needs the Evergreen WebView2 Runtime at run time (Win 11 ships it).
     include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/WebView2.cmake)
@@ -169,7 +195,7 @@ st_add_module(gfx)
 st_add_module(video)
 st_add_module(ui)
 st_add_module(app)
-if(WIN32)
+if(WIN32 AND NOT ST_XP)
     add_subdirectory(src/setup)   # ShadeTubeSetup.exe (packs the app built above); Linux: package managers install
 endif()
 

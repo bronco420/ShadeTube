@@ -2,10 +2,11 @@
 // The desktop's file dialogs (save, open, pick a folder), modal over a window like Windows' IFileDialog: the call
 // returns when the user has chosen or cancelled.
 //
-// Linux only (FileDialog_gtk.cpp): GtkFileDialog (GTK 4.10+), which is the desktop's own dialog through the
-// FileChooser portal (GNOME's, KDE's, also inside a Flatpak), waited for in a nested main loop. The Windows pages
-// keep their IFileDialog code. UI thread; never throws.
-#ifndef _WIN32
+// Linux (FileDialog_gtk.cpp): GtkFileDialog (GTK 4.10+), which is the desktop's own dialog through the FileChooser
+// portal (GNOME's, KDE's, also inside a Flatpak), waited for in a nested main loop. Windows XP (FileDialog_xp.cpp): the
+// Win32 common dialogs, because IFileOpenDialog is Vista+. The Vista+ pages keep their IFileDialog code.
+// UI thread; never throws.
+#if !defined(_WIN32) || defined(ST_XP)
 #include <filesystem>
 #include <string>
 #include <vector>

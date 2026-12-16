@@ -106,6 +106,23 @@ void rankAddresses(std::vector<LanAddress>& list) {
 }
 
 #ifdef _WIN32
+#ifdef ST_XP
+// Vista+: GAA_FLAG_INCLUDE_GATEWAYS fills FirstGatewayAddress. XP's GetAdaptersAddresses has no such field, so the
+// adapter with the default route is found in the IPv4 forwarding table instead (the same fact).
+bool adapterHasGateway(DWORD ifIndex) {
+    ULONG size = 0;
+    if (GetIpForwardTable(nullptr, &size, FALSE) != ERROR_INSUFFICIENT_BUFFER || size == 0) return false;
+    std::vector<uint8_t> buf(size);
+    auto* table = reinterpret_cast<PMIB_IPFORWARDTABLE>(buf.data());
+    if (GetIpForwardTable(table, &size, FALSE) != NO_ERROR) return false;
+    for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+        const MIB_IPFORWARDROW& r = table->table[i];
+        if (r.dwForwardDest == 0 && r.dwForwardMask == 0 && r.dwForwardIfIndex == ifIndex) return true;
+    }
+    return false;
+}
+#endif
+
 std::vector<LanAddress> lanAddresses() {
     std::vector<LanAddress> out;
     ULONG size = 16 * 1024;
@@ -136,7 +153,11 @@ std::vector<LanAddress> lanAddresses() {
             l.adapter = a->FriendlyName ? a->FriendlyName : L"";
             l.description = a->Description ? a->Description : L"";
             l.ifType = a->IfType;
+#ifdef ST_XP
+            l.gateway = adapterHasGateway(a->IfIndex);
+#else
             l.gateway = a->FirstGatewayAddress != nullptr;
+#endif
             out.push_back(std::move(l));
         }
     }

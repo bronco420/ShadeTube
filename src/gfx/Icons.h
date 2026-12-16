@@ -10,15 +10,16 @@
 //
 // Linux (Icons_rsvg.cpp): the same files rendered with librsvg into cached A8-like masks per pixel size, painted through
 // cairo_mask with any color; recoloring and the stroke floor edit the SVG source before it is parsed.
+#include "gfx/Backend.h"
 #include "gfx/Device.h"
 #include "gfx/Types.h"
 
 #include <string_view>
 
-#ifndef _WIN32
+#ifdef ST_GFX_CAIRO
 typedef struct _cairo cairo_t;
 #endif
-#ifdef ST_SKIA
+#ifdef ST_GFX_SKIA
 class SkCanvas;
 #endif
 
@@ -26,13 +27,13 @@ namespace st::gfx {
 
 class Icons {
 public:
-#ifndef _WIN32
+#ifdef ST_GFX_CAIRO
     // `cr` draws in DIPs scaled by `scale` (the Canvas's state); the masks are placed on whole device pixels.
     static void draw(cairo_t* cr, std::string_view name, const Rect& r, const Color& color, float scale);
     static void drawColored(cairo_t* cr, std::string_view name, const Rect& r, float scale, float opacity = 1.f);
     static void drawRecolored(cairo_t* cr, std::string_view name, const Rect& r, float scale, const Color& key,
                               const Color& color);
-#ifdef ST_SKIA
+#ifdef ST_GFX_SKIA
     // Android (Canvas_skia): the same cached rasters as images; documents drawn from a raster of their own.
     static void draw(SkCanvas* canvas, std::string_view name, const Rect& r, const Color& color, float scale);
     static void drawColored(SkCanvas* canvas, std::string_view name, const Rect& r, float scale, float opacity = 1.f);

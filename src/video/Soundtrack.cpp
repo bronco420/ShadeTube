@@ -4,7 +4,7 @@
 #include "audio/ProgressiveBuffer.h"
 #include "core/Log.h"
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #include <mfapi.h>
 #endif
 
@@ -20,7 +20,7 @@ namespace st::video {
 
 namespace {
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 // COM + Media Foundation for this call (both reference counted, so nesting with the engine's own is fine).
 struct MfScope {
     HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
@@ -29,6 +29,10 @@ struct MfScope {
         if (SUCCEEDED(mf)) MFShutdown();
         if (SUCCEEDED(co)) CoUninitialize();
     }
+};
+#elif defined(ST_XP)
+struct MfScope {
+    HRESULT mf = S_OK;
 };
 #endif
 

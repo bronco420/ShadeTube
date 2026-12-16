@@ -7,7 +7,12 @@ add_library(st_recognize STATIC
     Capture.cpp Capture.h         # system sound / microphone capture -> 16 kHz mono (conversion, level)
     Session.cpp Session.h         # one listening run: capture, growing signatures, requests (its own thread)
 )
-if(WIN32)
+if(WIN32 AND ST_XP)
+    # Windows XP: miniaudio (DirectSound Capture, WinMM) - the mixer's "Stereo Mix" input stands in for the loopback,
+    # which XP does not have; the microphone is the default capture device.
+    target_sources(st_recognize PRIVATE Capture_xp.cpp)
+    target_link_libraries(st_recognize PUBLIC st_core PRIVATE st_audio miniaudio)
+elseif(WIN32)
     target_sources(st_recognize PRIVATE Capture_win.cpp)   # WASAPI process / endpoint loopback, microphone
     target_link_libraries(st_recognize PUBLIC st_core PRIVATE st_audio ole32 avrt mmdevapi)
 elseif(ST_ANDROID)

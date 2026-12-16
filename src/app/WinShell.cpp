@@ -1,7 +1,442 @@
 // Windows shell integration: app identity, taskbar thumbnail toolbar, jump list and `--command`. See WinShell.h.
 #include "app/WinShell.h"
 
+#ifdef ST_XP
+// Windows XP: no AppUserModelID, no jump list, no taskbar thumbnail toolbar, no per-window DWM identity (all of those
+// are Windows 7+). What remains works: `--command` forwarding, the exe icon and the accent-colored window/tray icons
+// (drawn with LunaSVG and cairo instead of Direct2D), the pure progress/toolbar values and the current exe path.
 #include "app/Installer.h"
+#include "core/I18n.h"
+#include "core/Log.h"
+#include "core/Resources.h"
+#include "core/Utf.h"
+#include "gfx/IconGrid.h"
+
+#include <shellapi.h>
+#include <windows.h>
+
+#include <lunasvg/lunasvg.h>
+
+#include <algorithm>
+#include <cstring>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace st::app {
+
+namespace fs = std::filesystem;
+
+namespace winshell {
+
+namespace {
+
+constexpr const char* kTag = "winshell";
+
+// Thumbnail toolbar button ids (WM_COMMAND / THBN_CLICKED), as on the later Windows builds.
+constexpr UINT kIdPrevious = 0x5400, kIdPlayPause = 0x5401, kIdNext = 0x5402;
+
+struct CommandName {
+    Command command;
+    const wchar_t* name;
+};
+constexpr CommandName kCommands[] = {
+    {Command::PlayPause, L"play-pause"}, {Command::Next, L"next"}, {Command::Previous, L"previous"}, {Command::Mini, L"mini"}};
+
+// XP has no ordinal comparison (CompareStringOrdinal is Vista+): lstrcmpiW is the case-insensitive compare there.
+bool sameNoCase(std::wstring_view a, std::wstring_view b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (towlower(a[i]) != towlower(b[i])) return false;
+    return true;
+}
+
+// The SVG source of a glyph: icons/<grid>/<name>.svg for a bare name (gfx/IconGrid order), or the asset path as is.
+std::string_view loadIconSource(std::string_view name, int px) {
+    if (name.find('/') != std::string_view::npos) return res::load(toWide(std::string(name) + ".svg"));
+    for (int grid : gfx::icongrid::order(px))
+        if (auto data = res::load(toWide(std::format("icons/{}/{}.svg", grid, name))); !data.empty()) return data;
+    return {};
+}
+
+// Rasterises an SVG into px x px and returns 0xAARRGGBB straight-alpha pixels tinted `rgb`.
+std::vector<uint32_t> rasterizeTinted(std::string_view svg, int px, uint32_t rgb) {
+    if (svg.empty() || px <= 0) return {};
+    auto doc = lunasvg::Document::loadFromData(std::string(svg));
+    if (!doc) return {};
+    lunasvg::Bitmap bmp = doc->renderToBitmap(px, px);
+    if (bmp.isNull()) return {};
+    const int bw = bmp.width(), bh = bmp.height(), stride = bmp.stride();
+    const uint8_t* src = bmp.data();
+    std::vector<uint32_t> out(static_cast<size_t>(bw) * bh);
+    for (int y = 0; y < bh; ++y)
+        for (int x = 0; x < bw; ++x) {
+            const uint32_t a = src[static_cast<size_t>(y) * stride + static_cast<size_t>(x) * 4 + 3];
+            out[static_cast<size_t>(y) * bw + x] = a ? (a << 24) | (rgb & 0xFFFFFF) : 0;
+        }
+    return out;
+}
+
+} // namespace
+
+// ---- Commands ---------------------------------------------------------------------------------------------------
+
+Command parseCommand(std::wstring_view name) {
+    for (const auto& k : kCommands)
+        if (sameNoCase(name, k.name)) return k.command;
+    return Command::None;
+}
+
+const wchar_t* commandName(Command c) {
+    for (const auto& k : kCommands)
+        if (k.command == c) return k.name;
+    return L"";
+}
+
+Command commandFromArgs(const wchar_t* commandLine) {
+    int argc = 0;
+    LPWSTR* argv = commandLine && *commandLine ? CommandLineToArgvW(commandLine, &argc) : nullptr;
+    Command c = Command::None;
+    for (int i = 1; argv && i + 1 < argc; ++i)
+        if (sameNoCase(argv[i], L"--command")) {
+            c = parseCommand(argv[i + 1]);
+            break;
+        }
+    if (argv) LocalFree(argv);
+    return c;
+}
+
+bool forwardCommand(Command c, const wchar_t* windowClass) {
+    if (c == Command::None) return false;
+    HWND target = FindWindowW(windowClass, L"ShadeTube");
+    if (!target) target = FindWindowW(windowClass, nullptr);
+    const UINT msg = RegisterWindowMessageW(kCommandMessage);
+    if (!target || !msg) return false;
+    if (c == Command::Mini) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(target, &pid);
+        if (pid) AllowSetForegroundWindow(pid);
+    }
+    return PostMessageW(target, msg, static_cast<WPARAM>(c), 0) != FALSE;
+}
+
+// ---- Identity ---------------------------------------------------------------------------------------------------
+
+bool setProcessAppId() {
+    // SetCurrentProcessExplicitAppUserModelID is Windows 7+: XP has no per-app taskbar identity.
+    ST_LOG_INFO(kTag, "AppUserModelID not set: Windows XP has no taskbar identity");
+    return false;
+}
+
+void setWindowIdentity(HWND) {}
+void clearWindowIdentity(HWND) {}
+
+bool registrationAllowed() {
+    const bool sandbox = GetEnvironmentVariableW(L"SHADETUBE_DATA_DIR", nullptr, 0) > 0;
+    return !sandbox || installer::appUserModelIdOverridden();
+}
+
+fs::path currentExe() {
+    std::wstring path(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD n = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+        if (n == 0) return {};
+        if (n < path.size()) {
+            path.resize(n);
+            return path;
+        }
+        if (path.size() >= 32768) return {};
+        path.resize(path.size() * 2);
+    }
+}
+
+std::vector<uint8_t> appIconPng() { return {}; }   // no IconUri registry value on XP: nothing to encode
+void registerIdentity(const fs::path&) {}
+
+bool writeIfChanged(const fs::path& path, const std::vector<uint8_t>& bytes) {
+    std::error_code ec;
+    if (fs::file_size(path, ec) == bytes.size() && !ec) {
+        std::ifstream in(path, std::ios::binary);
+        const std::vector<uint8_t> current{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        if (current == bytes) return false;
+    }
+    fs::create_directories(path.parent_path(), ec);
+    const fs::path tmp = path.wstring() + L".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        if (!out) return false;
+    }
+    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        fs::remove(tmp, ec);
+        return false;
+    }
+    return true;
+}
+
+// ---- Glyph icons ------------------------------------------------------------------------------------------------
+
+bool systemUsesLightTheme() {
+    // XP's shell is the light (Luna / classic) one: dark glyphs on it.
+    return true;
+}
+
+uint32_t glyphColor(bool lightSurface) { return lightSurface ? 0x1A1A1A : 0xFFFFFF; }
+
+std::vector<uint32_t> renderGlyph(std::string_view name, int px, uint32_t rgb) {
+    if (px <= 0) return {};
+    const auto svg = loadIconSource(name, px);
+    if (svg.empty()) {
+        ST_LOG_WARN("icons", "missing icon '{}'", std::string(name));
+        return {};
+    }
+    return rasterizeTinted(svg, px, rgb & 0xFFFFFF);
+}
+
+// The exe's own app icon (resource 1) as top-down 0xAARRGGBB pixels; `rgb` is kept for the shared signature (the .ico
+// already carries the logo's own accent).
+std::vector<uint32_t> renderAppIcon(int px, uint32_t) {
+    if (px <= 0) return {};
+    const HICON icon = static_cast<HICON>(
+        LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, px, px, LR_DEFAULTCOLOR));
+    if (!icon) return {};
+    ICONINFO ii{};
+    if (!GetIconInfo(icon, &ii)) {
+        DestroyIcon(icon);
+        return {};
+    }
+    BITMAP bm{};
+    GetObjectW(ii.hbmColor, sizeof bm, &bm);
+    std::vector<uint32_t> out;
+    if (ii.hbmColor && bm.bmWidth == px && bm.bmHeight == px) {
+        out.resize(static_cast<size_t>(px) * px);
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+        bi.bmiHeader.biWidth = px;
+        bi.bmiHeader.biHeight = -px;   // top-down
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        bi.bmiHeader.biCompression = BI_RGB;
+        HDC screen = GetDC(nullptr);
+        const int got = GetDIBits(screen, ii.hbmColor, 0, static_cast<UINT>(px), out.data(), &bi, DIB_RGB_COLORS);
+        ReleaseDC(nullptr, screen);
+        if (got == 0) out.clear();
+    }
+    if (ii.hbmColor) DeleteObject(ii.hbmColor);
+    if (ii.hbmMask) DeleteObject(ii.hbmMask);
+    DestroyIcon(icon);
+    return out;
+}
+
+HICON makeIcon(const std::vector<uint32_t>& argb, int px) {
+    if (px <= 0 || argb.size() != static_cast<size_t>(px) * px) return nullptr;
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = px;
+    bi.bmiHeader.biHeight = -px;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    const HBITMAP color = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!color || !bits) {
+        if (color) DeleteObject(color);
+        return nullptr;
+    }
+    std::memcpy(bits, argb.data(), argb.size() * sizeof(uint32_t));
+    const std::vector<uint8_t> zeros(static_cast<size_t>((px + 15) / 16) * 2 * px, 0);
+    const HBITMAP mask = CreateBitmap(px, px, 1, 1, zeros.data());
+    ICONINFO info{TRUE, 0, 0, mask, color};
+    const HICON icon = mask ? CreateIconIndirect(&info) : nullptr;
+    if (mask) DeleteObject(mask);
+    DeleteObject(color);
+    return icon;
+}
+
+std::vector<uint8_t> icoFile(const std::vector<IcoImage>& images) {
+    std::vector<uint8_t> out;
+    const auto put16 = [&](size_t v) {
+        out.push_back(static_cast<uint8_t>(v & 0xFF));
+        out.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+    };
+    const auto put32 = [&](size_t v) {
+        put16(v & 0xFFFF);
+        put16((v >> 16) & 0xFFFF);
+    };
+    const auto maskStride = [](int px) { return static_cast<size_t>((px + 31) / 32) * 4; };
+    const auto imageBytes = [&](const IcoImage& im) {
+        return 40 + static_cast<size_t>(im.px) * im.px * 4 + maskStride(im.px) * static_cast<size_t>(im.px);
+    };
+    put16(0);
+    put16(1);
+    put16(images.size());
+    size_t offset = 6 + 16 * images.size();
+    for (const auto& im : images) {
+        out.push_back(static_cast<uint8_t>(im.px >= 256 ? 0 : im.px));
+        out.push_back(static_cast<uint8_t>(im.px >= 256 ? 0 : im.px));
+        out.push_back(0);
+        out.push_back(0);
+        put16(1);
+        put16(32);
+        put32(imageBytes(im));
+        put32(offset);
+        offset += imageBytes(im);
+    }
+    for (const auto& im : images) {
+        put32(40);
+        put32(static_cast<size_t>(im.px));
+        put32(static_cast<size_t>(im.px) * 2);
+        put16(1);
+        put16(32);
+        put32(BI_RGB);
+        put32(static_cast<size_t>(im.px) * im.px * 4 + maskStride(im.px) * static_cast<size_t>(im.px));
+        for (int i = 0; i < 4; ++i) put32(0);
+        for (int y = im.px - 1; y >= 0; --y)
+            for (int x = 0; x < im.px; ++x) put32(im.argb[static_cast<size_t>(y) * im.px + x]);
+        out.insert(out.end(), maskStride(im.px) * static_cast<size_t>(im.px), 0);
+    }
+    return out;
+}
+
+HICON appIcon(int px, uint32_t rgb) {
+    rgb &= 0xFFFFFF;
+    if (rgb != kLogoAccent)
+        if (HICON icon = makeIcon(renderAppIcon(px, rgb), px)) return icon;
+    return static_cast<HICON>(
+        LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, px, px, LR_DEFAULTCOLOR));
+}
+
+HICON trayMarkIcon(int px, uint32_t rgb) {
+    if (px <= 0 || px > 256) return nullptr;
+    constexpr std::string_view svg =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 64 64\">"
+        "<circle cx=\"32\" cy=\"32\" r=\"28.5\" fill=\"none\" stroke=\"#000\" stroke-width=\"5\"></circle>"
+        "<path d=\"M32 3.5A28.5 28.5 0 0 0 32 60.5V42A10 10 0 0 1 32 22Z\" fill=\"#000\"></path>"
+        "<circle cx=\"32\" cy=\"32\" r=\"4.5\" fill=\"#000\"></circle></svg>";
+    auto argb = rasterizeTinted(svg, px, rgb & 0xFFFFFF);
+    return argb.empty() ? nullptr : makeIcon(argb, px);
+}
+
+WindowIcon::~WindowIcon() {
+    if (hwnd_ && IsWindow(hwnd_) && (big_ || small_)) {
+        SendMessageW(hwnd_, WM_SETICON, ICON_BIG, 0);
+        SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, 0);
+    }
+    if (big_) DestroyIcon(big_);
+    if (small_) DestroyIcon(small_);
+}
+
+void WindowIcon::apply(uint32_t rgb) {
+    rgb &= 0xFFFFFF;
+    if (!hwnd_ || !IsWindow(hwnd_)) return;
+    // XP has no per-monitor DPI: the system icon metrics are the size (96 dpi, one screen).
+    const UINT dpi = 96;
+    if (rgb == rgb_ && (dpi == dpi_ || (!big_ && rgb == kLogoAccent))) return;
+    const int bigPx = GetSystemMetrics(SM_CXICON), smallPx = GetSystemMetrics(SM_CXSMICON);
+    const HICON bigIcon = appIcon(bigPx, rgb), smallIcon = appIcon(smallPx, rgb);
+    if (!bigIcon || !smallIcon) {
+        if (bigIcon) DestroyIcon(bigIcon);
+        if (smallIcon) DestroyIcon(smallIcon);
+        ST_LOG_WARN(kTag, "window icon not rendered ({} / {} px)", bigPx, smallPx);
+        return;
+    }
+    SendMessageW(hwnd_, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(bigIcon));
+    SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(smallIcon));
+    if (big_) DestroyIcon(big_);
+    if (small_) DestroyIcon(small_);
+    big_ = bigIcon;
+    small_ = smallIcon;
+    rgb_ = rgb;
+    dpi_ = dpi;
+}
+
+// ---- Jump list --------------------------------------------------------------------------------------------------
+
+std::vector<JumpTask> jumpTasks() {
+    return {
+        {Command::PlayPause, tr(L"Oynat / Duraklat"), "play"},
+        {Command::Next, tr(L"Sonraki"), "next"},
+        {Command::Previous, tr(L"Önceki"), "prev"},
+        {Command::Mini, tr(L"Mini oynatıcı"), "mini-player"},
+    };
+}
+
+bool buildJumpList(const fs::path&, bool) {
+    return false;   // jump lists are Windows 7+
+}
+
+void refreshJumpList() {}
+
+// ---- Taskbar progress -------------------------------------------------------------------------------------------
+
+Progress progressFor(const ProgressInput& in) {
+    Progress p;
+    if (!in.enabled || !in.hasTrack || in.live) return p;
+    auto withValue = [&](TBPFLAG flag) {
+        p.flag = flag;
+        p.total = 1000;
+        if (in.durationMs > 0)
+            p.completed = static_cast<ULONGLONG>(std::clamp<int64_t>(in.positionMs * 1000 / in.durationMs, 0, 1000));
+        return p;
+    };
+    switch (in.status) {
+    case PlayStatus::Idle: break;
+    case PlayStatus::Resolving:
+    case PlayStatus::Buffering:
+        if (in.positionMs <= 0 || in.durationMs <= 0) p.flag = TBPF_INDETERMINATE;
+        else withValue(TBPF_NORMAL);
+        break;
+    case PlayStatus::Playing:
+        if (in.durationMs > 0) withValue(TBPF_NORMAL);
+        break;
+    case PlayStatus::Paused:
+        if (in.durationMs > 0 && in.positionMs > 0) withValue(TBPF_PAUSED);
+        break;
+    case PlayStatus::Error:
+        if (in.recentError) {
+            withValue(TBPF_ERROR);
+            if (in.durationMs <= 0 || p.completed == 0) p.completed = 1000;
+        }
+        break;
+    }
+    return p;
+}
+
+// ---- Taskbar thumbnail toolbar ----------------------------------------------------------------------------------
+
+std::array<ThumbBar::Button, 3> ThumbBar::describe(const State& s) {
+    return {{
+        {kIdPrevious, Command::Previous, "prev", tr(L"Önceki"), s.hasTrack},
+        {kIdPlayPause, Command::PlayPause, s.playing ? "pause" : "play", s.playing ? tr(L"Duraklat") : tr(L"Oynat"), s.hasTrack},
+        {kIdNext, Command::Next, "next", tr(L"Sonraki"), s.hasTrack && s.canNext},
+    }};
+}
+
+ThumbBar::ThumbBar(HWND hwnd) : hwnd_(hwnd) {}
+ThumbBar::~ThumbBar() = default;
+
+// No TaskbarButtonCreated on XP: every message is left to the window.
+bool ThumbBar::handleMessage(UINT, WPARAM, LPARAM) { return false; }
+void ThumbBar::setState(const State& s) { state_ = s; }
+void ThumbBar::setProgress(const Progress& p) { progress_ = p; }
+
+} // namespace winshell
+
+// ---- App startup ------------------------------------------------------------------------------------------------
+
+void initWinShell() {
+    // XP has no identity to register and no jump list to build: the icon is the exe's resource 1, applied by the
+    // windows themselves (WindowIcon).
+    ST_LOG_INFO("winshell", "Windows XP: no AppUserModelID, jump list or thumbnail toolbar");
+}
+
+} // namespace st::app
+
+#else
+
+
 #include "core/Async.h"
 #include "core/I18n.h"
 #include "core/Log.h"
@@ -390,8 +825,9 @@ std::vector<uint32_t> renderAppIcon(int px, uint32_t rgb) {
 
 HICON appIcon(int px, uint32_t rgb) {
     rgb &= 0xFFFFFF;
-    if (rgb != kLogoAccent)
-        if (HICON icon = makeIcon(renderAppIcon(px, rgb), px)) return icon;
+    // The rendered icon first: XP's resource loader only knows BMP-frame .ico files, and rendering gives the accent
+    // color as crisp as the bundled SVG at every size. The .ico resource stays as the fallback.
+    if (HICON icon = makeIcon(renderAppIcon(px, rgb), px)) return icon;
     return static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, px, px, LR_DEFAULTCOLOR));
 }
 
@@ -809,3 +1245,5 @@ void initWinShell() {
 }
 
 } // namespace st::app
+
+#endif   // !ST_XP

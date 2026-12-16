@@ -1,3 +1,10 @@
+> **Fork notice — Windows XP port.** This repository is a fork of
+> [shadesofdeath/ShadeTube](https://github.com/shadesofdeath/ShadeTube) (v0.18.0, commit `7d83ced`) that adds a
+> **Windows XP SP2 (32-bit)** port (`ST_XP`). The original project is by shadesofdeath and is licensed under the
+> BSD 4-Clause License (see [LICENSE](LICENSE)). This product includes software developed by shadesofdeath.
+> See [docs/WINDOWS_XP.md](docs/WINDOWS_XP.md) for how the port works, what was verified on real XP hardware and
+> the known limitations.
+
 <div align="center">
 
 <img src="assets/logo/logo-mark.svg" width="96" alt="ShadeTube logo" />

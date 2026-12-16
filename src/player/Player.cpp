@@ -25,6 +25,7 @@ namespace st::player {
 namespace {
 // The (single) player instance, for the timer callbacks.
 Player* g_timerOwner = nullptr;
+
 #ifndef _WIN32
 uint64_t g_prefetchTick = 0;   // Dispatcher::postDelayed id of the next prefetch check
 #endif
@@ -41,6 +42,17 @@ uint64_t tickMs() {
 constexpr int64_t kPrefetchWindowMs = 25'000;
 constexpr int64_t kAutoMixPrefetchWindowMs = 75'000;   // the next song is analysed for an AutoMix: earlier
 } // namespace
+
+// The timers' procedures (a member of the class, so it can read the private state; see the declaration).
+VOID CALLBACK Player::prefetchTimerProc(HWND, UINT, UINT_PTR, DWORD) {
+    if (g_timerOwner) g_timerOwner->maybePrefetch();
+}
+
+VOID CALLBACK Player::errorTimerProc(HWND, UINT, UINT_PTR id, DWORD) {
+    KillTimer(nullptr, id);
+    // Only if the failed load is still the current one (the user may have picked another track meanwhile).
+    if (Player* p = g_timerOwner; p && p->status_ == Status::Error && p->currentTag_ == p->errorTag_) p->advanceAfterError();
+}
 
 audio::EngineEvents Player::makeEvents() {
     audio::EngineEvents ev;
@@ -73,9 +85,7 @@ Player::Player(youtube::MatchService& matcher) : matcher_(matcher) {
     // Prefetch check every second (cheap; only does work near the end of a track).
     g_timerOwner = this;
 #ifdef _WIN32
-    timer_ = SetTimer(nullptr, 0, 1000, [](HWND, UINT, UINT_PTR, DWORD) {
-        if (g_timerOwner) g_timerOwner->maybePrefetch();
-    });
+    timer_ = SetTimer(nullptr, 0, 1000, &Player::prefetchTimerProc);
 #else
     static void (*arm)() = nullptr;
     arm = [] {
@@ -709,11 +719,7 @@ void Player::stopAtEnd() {
 void Player::scheduleErrorAdvance() {
     errorTag_ = currentTag_;
 #ifdef _WIN32
-    SetTimer(nullptr, 0, 1500, [](HWND, UINT, UINT_PTR id, DWORD) {
-        KillTimer(nullptr, id);
-        // Only if the failed load is still the current one (the user may have picked another track meanwhile).
-        if (Player* p = g_timerOwner; p && p->status_ == Status::Error && p->currentTag_ == p->errorTag_) p->advanceAfterError();
-    });
+    SetTimer(nullptr, 0, 1500, &Player::errorTimerProc);
 #else
     Dispatcher::postDelayed(std::chrono::milliseconds(1500), [] {
         // Only if the failed load is still the current one (the user may have picked another track meanwhile).

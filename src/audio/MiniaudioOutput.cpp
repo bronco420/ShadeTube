@@ -15,8 +15,16 @@ namespace st::audio {
 
 namespace {
 
+#if defined(_WIN32) && defined(ST_XP)
+// Windows XP (single-core): the ring is the shock absorber between the engine/UI and the DirectSound callback. 40 ms
+// drained whenever a cairo frame or a decoder burst held the CPU for a moment (audible stutter); 250 ms rides through
+// it while the position clock stays exact (the engine counts only frames the device has already taken).
+constexpr uint32_t kRingMs = 250;
+constexpr uint32_t kPeriodMs = 10;   // the device's period; it keeps a few of them
+#else
 constexpr uint32_t kRingMs = 40;     // the ring the engine fills (WASAPI shared mode's buffer: 40 ms)
 constexpr uint32_t kPeriodMs = 10;   // the device's period; it keeps a few of them
+#endif
 constexpr uint64_t kPreferredCheckMs = 3000;
 
 // ---- the simulated outage (simulateOutage / SHADETUBE_AUDIO_OUTAGE), as in WasapiOutput ---------------------------
@@ -65,7 +73,13 @@ Context& context() {
         if (want == "null") backends = {ma_backend_null};
         else if (want == "pulse" || want == "pulseaudio") backends = {ma_backend_pulseaudio};
         else if (want == "alsa") backends = {ma_backend_alsa};
-#ifdef __APPLE__
+#if defined(_WIN32) && defined(ST_XP)
+        // Windows XP: no WASAPI. DirectSound (one shared mixer, from Windows 98) first - it is what every XP machine
+        // has - then WinMM's waveOut as the fallback for a machine without a DirectSound device.
+        else if (want == "dsound" || want == "directsound") backends = {ma_backend_dsound};
+        else if (want == "winmm") backends = {ma_backend_winmm};
+        else backends = {ma_backend_dsound, ma_backend_winmm};
+#elif defined(__APPLE__)
         else backends = {ma_backend_coreaudio};
 #elif defined(__ANDROID__)
         else backends = {ma_backend_aaudio};
@@ -75,6 +89,11 @@ Context& context() {
         ma_context_config cfg = ma_context_config_init();
         cfg.pulse.pApplicationName = "ShadeTube";
         cfg.alsa.useVerboseDeviceEnumeration = MA_FALSE;
+#if defined(_WIN32) && defined(ST_XP)
+        // The device worker thread (the DirectSound refill callback on miniaudio's thread) must win over the UI's
+        // software rendering on a single-core XP machine: realtime priority, as audio callbacks have elsewhere.
+        cfg.threadPriority = ma_thread_priority_realtime;
+#endif
         r->ok = ma_context_init(backends.data(), static_cast<ma_uint32>(backends.size()), &cfg, &r->ctx) == MA_SUCCESS;
         if (r->ok) ST_LOG_INFO("audio", "audio backend: {}", ma_get_backend_name(r->ctx.backend));
         else ST_LOG_ERROR("audio", "no audio backend could be initialised");
@@ -90,6 +109,12 @@ std::string idToString(const ma_device_id& id) {
     case ma_backend_null: return std::to_string(id.nullbackend);
     case ma_backend_coreaudio: return std::string(id.coreaudio, strnlen(id.coreaudio, sizeof id.coreaudio));
     case ma_backend_aaudio: return std::to_string(id.aaudio);
+    case ma_backend_dsound: {   // a GUID: the hex digits are enough to tell two devices apart
+        std::string out;
+        for (const ma_uint8 c : id.dsound) out += std::format("{:02x}", c);
+        return out;
+    }
+    case ma_backend_winmm: return std::to_string(id.winmm);
     default: return {};
     }
 }
@@ -327,7 +352,8 @@ void MiniaudioOutput::close() {
     if (impl_) {
         impl_->stopping.store(true);
         if (impl_->inited) {
-            if (impl_->underruns.load()) ST_LOG_DEBUG("audio", "output closed after {} underruns", impl_->underruns.load());
+            if (const uint64_t u = impl_->underruns.load())
+                ST_LOG_INFO("audio", "output closed after {} underrun(s)", u);
             ma_device_uninit(&impl_->device);
         }
         impl_.reset();

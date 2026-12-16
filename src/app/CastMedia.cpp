@@ -14,6 +14,7 @@ constexpr int kSendFlags = MSG_NOSIGNAL;   // a device that hung up must not rai
 #endif
 
 #include <algorithm>
+#include <cstdlib>
 #include <cctype>
 #include <cstring>
 

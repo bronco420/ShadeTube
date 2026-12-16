@@ -12,7 +12,9 @@
 #include "gfx/Theme.h"
 
 #include <cairo.h>
+#ifdef ST_TEXT_PANGO
 #include <pango/pangocairo.h>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -440,8 +442,12 @@ void Canvas::drawLayout(TextLayout* layout, float x, float y, bool snapLines) {
             by = std::round(by);
             cairo_device_to_user(cr_, &bx, &by);
         }
+#ifdef ST_TEXT_PANGO
         cairo_move_to(cr_, bx, by);
         pango_cairo_show_layout_line(cr_, static_cast<PangoLayoutLine*>(lines[i].line));
+#else
+        textShowLine(cr_, layout, lines[i], bx, by);
+#endif
     }
     cairo_new_path(cr_);
 }

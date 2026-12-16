@@ -1,6 +1,7 @@
 #include "app/PageTransition.h"
 
 #include "app/AppContext.h"
+#include "core/CallbackConv.h"
 #include "core/Settings.h"
 #include "gfx/ImageCache.h"
 #include "gfx/Theme.h"
@@ -87,7 +88,7 @@ void scheduleNavDemo() {
         const size_t eq = s.find(L'=', at);
         Step step{s.substr(0, at), eq == std::wstring::npos ? std::wstring() : s.substr(eq + 1)};
         const UINT ms = static_cast<UINT>(std::max(1, _wtoi(s.c_str() + at + 1)));
-        const UINT_PTR id = SetTimer(nullptr, 0, ms, [](HWND, UINT, UINT_PTR timer, DWORD) {
+        const UINT_PTR id = SetTimer(nullptr, 0, ms, [](HWND, UINT, UINT_PTR timer, DWORD) ST_CALLBACK {
             KillTimer(nullptr, timer);
             const auto it = std::find_if(steps.begin(), steps.end(), [&](const auto& p) { return p.first == timer; });
             if (it == steps.end()) return;

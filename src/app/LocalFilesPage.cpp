@@ -25,9 +25,12 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
-#else
+#endif
+#if !defined(_WIN32) || defined(ST_XP)
 #include "ui/FileDialog.h"
 
+#endif
+#ifndef _WIN32
 #include <glib.h>
 #endif
 
@@ -52,12 +55,14 @@ constexpr size_t kMaxCards = 300;   // album / artist grids: beyond this, narrow
 // Folder picker (IFileOpenDialog, FOS_PICKFOLDERS) owned by the main window. Modal: call it posted (outside a widget
 // event). Adds the folder (+ rescan); false when cancelled or already listed.
 bool pickLocalFolder() {
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
     // The desktop's folder dialog (GtkFileDialog: the portal's / GNOME's / KDE's), starting in the Music folder.
     ui::filedialog::Options o;
     o.title = tr(L"Müzik klasörü seç");
     o.acceptLabel = tr(L"Klasörü ekle");
+    #ifndef _WIN32
     if (const char* music = g_get_user_special_dir(G_USER_DIRECTORY_MUSIC)) o.folder = music;
+    #endif
     const std::filesystem::path chosen = ui::filedialog::folder(ctx().window, o);
     if (chosen.empty()) return false;
     const std::wstring folder = chosen.wstring();

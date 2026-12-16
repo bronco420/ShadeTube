@@ -2,6 +2,138 @@
 // in view, the cover PNG and the WinRT toast with its "Sonraki" / "Beğen" buttons.
 #include "app/SongNotification.h"
 
+#ifdef ST_XP
+// Windows XP: no toast notifications (Windows 10's WinRT) and no DWM, so the notification is the tray balloon the
+// shell shows (app/Tray), with title and artist/album. The same debounce and the same song-change rules.
+#include "app/AppContext.h"
+#include "app/InternetRadio.h"
+#include "app/SettingsWidgets.h"
+#include "catalog/TrackKind.h"
+#include "core/I18n.h"
+#include "core/Log.h"
+#include "core/Settings.h"
+#include "core/Utf.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <deque>
+
+namespace st::app {
+
+namespace songnotify {
+namespace {
+
+constexpr const char* kTag = "songnotify";
+
+struct State {
+    std::string pendingId;            // the song whose debounce runs
+    double pendingAt = 0;             // steadyMs() of its change
+    UINT_PTR timer = 0;
+    std::deque<double> changes;       // steadyMs() of the recent track changes (sync bursts)
+    double mediaControlAt = -1e12;    // steadyMs() of the last command from a media key
+    std::string lastJudged;           // the song looked at last (notified or not): the same again is a repeat
+};
+State& state() {
+    static State s;
+    return s;
+}
+
+std::string keyOf(const catalog::Track& t) { return t.id.empty() ? "name:" + t.name : t.id; }
+
+// EnumThreadWindows wants a plain __stdcall function on i686 (a lambda is __cdecl there).
+BOOL CALLBACK visibleWindow(HWND h, LPARAM lp) {
+    if (!IsWindowVisible(h) || IsIconic(h)) return TRUE;
+    RECT r{};
+    GetWindowRect(h, &r);
+    if (r.right - r.left < 48 || r.bottom - r.top < 32) return TRUE;   // not a window one looks at
+    *reinterpret_cast<bool*>(lp) = true;
+    return FALSE;
+}
+
+// Is a ShadeTube window on screen? XP has no DWM (no cloaked windows), so a visible, non-minimized window of this
+// thread counts; unlike the Vista+ path its being covered by another window is not checked.
+bool appInView() {
+    HWND fg = GetForegroundWindow();
+    if (fg) fg = GetAncestor(fg, GA_ROOT);
+    DWORD pid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &pid);
+    if (fg && pid == GetCurrentProcessId()) return true;   // one of ours has the focus
+    bool inView = false;
+    EnumThreadWindows(GetCurrentThreadId(), visibleWindow, reinterpret_cast<LPARAM>(&inView));
+    return inView;
+}
+
+void balloon(const catalog::Track& t) {
+    if (!ctx().trayBalloon) return;
+    std::wstring text = toWide(t.artistLine());
+    if (!t.album.name.empty()) text += (text.empty() ? L"" : L" · ") + toWide(t.album.name);
+    ctx().trayBalloon(toWide(t.name), text, false);
+}
+
+void notify(const catalog::Track& t) { balloon(t); }
+
+void CALLBACK onTimer(HWND, UINT, UINT_PTR id, DWORD) {
+    KillTimer(nullptr, id);
+    auto& s = state();
+    if (id != s.timer) return;
+    s.timer = 0;
+    auto* p = ctx().player;
+    const auto* cur = p ? p->current() : nullptr;
+    if (!cur || keyOf(*cur) != s.pendingId) return;   // moved on: that change has a timer of its own
+    const double now = static_cast<double>(steadyMs());
+    while (!s.changes.empty() && s.changes.front() < now - kStormWindowMs) s.changes.pop_front();
+    Input in;
+    in.enabled = Settings::get().songNotifications;
+    in.song = !radio::isStationId(cur->id) && !catalog::isPodcastId(cur->id) && !p->isLive();
+    const auto st = p->status();
+    in.playing = st == player::Status::Playing || st == player::Status::Buffering || st == player::Status::Resolving;
+    in.repeat = s.pendingId == s.lastJudged;
+    in.inView = appInView();
+    in.sinceMediaControlMs = s.pendingAt - s.mediaControlAt;
+    in.guest = false;   // "listen together" is not part of the XP build
+    in.recentChanges = static_cast<int>(s.changes.size());
+    in.busy = false;    // no quiet hours / presentation mode to respect on XP
+    const Verdict v = decide(in);
+    s.lastJudged = s.pendingId;
+    if (v == Verdict::Off) return;
+    ST_LOG_INFO(kTag, "song changed: {}", name(v));
+    if (v == Verdict::Show) notify(*cur);
+}
+
+void onTrackChanged(const catalog::Track& t) {
+    auto& s = state();
+    const double now = static_cast<double>(steadyMs());
+    s.changes.push_back(now);
+    while (!s.changes.empty() && s.changes.front() < now - kStormWindowMs) s.changes.pop_front();
+    if (!Settings::get().songNotifications) return;
+    s.pendingId = keyOf(t);
+    s.pendingAt = now;
+    if (s.timer) KillTimer(nullptr, s.timer);
+    s.timer = SetTimer(nullptr, 0, kDebounceMs, onTimer);
+}
+
+} // namespace
+
+void noteMediaControl() { state().mediaControlAt = static_cast<double>(steadyMs()); }
+
+} // namespace songnotify
+
+void initSongNotifications() {
+    ctx().trackChangedHooks.push_back([](const catalog::Track& t) { songnotify::onTrackChanged(t); });
+}
+
+void buildSongNotificationRow(ui::Column* c, const std::function<void()>&) {
+    settingsToggle(c, tr(L"Şarkı değişince bildirim göster"),
+                   tr(L"ShadeTube penceresi görünmüyorken yeni bir şarkı başlayınca adı ve sanatçısıyla bir bildirim "
+                      L"çıkar. Mini oynatıcı ekrandayken ve medya tuşlarıyla geçişlerde çıkmaz."),
+                   Settings::get().songNotifications, [](bool v) { Settings::get().songNotifications = v; });
+}
+
+} // namespace st::app
+
+#else
+
 #include "app/AppContext.h"
 #include "app/Commands.h"
 #include "app/InternetRadio.h"
@@ -301,3 +433,5 @@ void buildSongNotificationRow(ui::Column* c, const std::function<void()>&) {
 }
 
 } // namespace st::app
+
+#endif   // !ST_XP

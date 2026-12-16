@@ -10,10 +10,15 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
+#ifndef ST_XP
 #include <bcrypt.h>
+#endif
 #include <schannel.h>
 #include <security.h>
 #include <sspi.h>
+#if defined(ST_XP)
+#include <openssl/rand.h>
+#endif
 #else
 // Linux: POSIX sockets under the Winsock names, getifaddrs(), OpenSSL (randomness; TLS through app/NetStream_linux).
 #include "app/NetStream_linux.h"
@@ -217,10 +222,10 @@ std::vector<std::string> interfaceAddresses() {
 
 std::string randomToken() {
     uint8_t b[16] = {};
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     BCryptGenRandom(nullptr, b, sizeof b, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
 #else
-    RAND_bytes(b, sizeof b);
+    RAND_bytes(b, sizeof b);   // Windows XP: no bcrypt.dll (Vista+); the XP build links OpenSSL libcrypto.
 #endif
     static const char* hex = "0123456789abcdef";
     std::string out;

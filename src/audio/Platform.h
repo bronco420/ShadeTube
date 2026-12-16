@@ -36,20 +36,49 @@ typedef int32_t HRESULT;
 #define E_ACCESSDENIED static_cast<HRESULT>(0x80070005u)
 #define E_PENDING static_cast<HRESULT>(0x8000000Au)
 #endif
+#endif
+
+// Windows XP: mferror.h and audioclient.h are Vista+, so the status codes the decoders and the outputs report must be
+// there on every build. Where a Vista+ header does define one (same value), its definition wins.
+#ifndef E_NOTFOUND
 #define E_NOTFOUND static_cast<HRESULT>(0x80070490u)   // HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
+#endif
 // Media Foundation's codes, kept for the decoders' status (same meaning as on Windows).
+#ifndef MF_E_NET_READ
 #define MF_E_NET_READ static_cast<HRESULT>(0xC00D4280u)
+#endif
+#ifndef MF_E_NOT_INITIALIZED
 #define MF_E_NOT_INITIALIZED static_cast<HRESULT>(0xC00D36B6u)
+#endif
+#ifndef MF_E_INVALIDMEDIATYPE
 #define MF_E_INVALIDMEDIATYPE static_cast<HRESULT>(0xC00D36B4u)
+#endif
+#ifndef MF_E_INVALIDSTREAMNUMBER
 #define MF_E_INVALIDSTREAMNUMBER static_cast<HRESULT>(0xC00D36B3u)
+#endif
+#ifndef MF_E_UNSUPPORTED_FORMAT
 #define MF_E_UNSUPPORTED_FORMAT static_cast<HRESULT>(0xC00D5212u)
+#endif
+#ifndef MF_E_TOPO_CODEC_NOT_FOUND
 #define MF_E_TOPO_CODEC_NOT_FOUND static_cast<HRESULT>(0xC00D5214u)
+#endif
+#ifndef MF_E_END_OF_STREAM
 #define MF_E_END_OF_STREAM static_cast<HRESULT>(0xC00D3E84u)
+#endif
+#ifndef MF_E_TRANSFORM_NEED_MORE_INPUT
 #define MF_E_TRANSFORM_NEED_MORE_INPUT static_cast<HRESULT>(0xC00D6D72u)
+#endif
 // WASAPI's, for the outputs (audio/MiniaudioOutput reports a lost / busy device the way WasapiOutput does).
+#ifndef AUDCLNT_E_DEVICE_INVALIDATED
 #define AUDCLNT_E_DEVICE_INVALIDATED static_cast<HRESULT>(0x88890004u)
+#endif
+#ifndef AUDCLNT_E_DEVICE_IN_USE
 #define AUDCLNT_E_DEVICE_IN_USE static_cast<HRESULT>(0x8889000Au)
+#endif
+#ifndef AUDCLNT_E_UNSUPPORTED_FORMAT
 #define AUDCLNT_E_UNSUPPORTED_FORMAT static_cast<HRESULT>(0x88890008u)
+#endif
+#ifndef AUDCLNT_E_SERVICE_NOT_RUNNING
 #define AUDCLNT_E_SERVICE_NOT_RUNNING static_cast<HRESULT>(0x88890010u)
 #endif
 

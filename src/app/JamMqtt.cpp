@@ -4,9 +4,16 @@
 #include "core/Log.h"
 #include "core/Proxy.h"
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #include <windows.h>
 #include <winhttp.h>
+#elif defined(ST_XP)
+// Windows XP: WinHTTP has no WebSocket API (Windows 8+); libcurl's WebSocket client is the transport (see Conn below).
+#include "core/CaBundle_xp.h"
+
+#include <winsock2.h>
+
+#include <curl/curl.h>
 #else
 #include "app/WebSocketClient_linux.h"
 
@@ -23,7 +30,7 @@
 #include <random>
 #include <thread>
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #pragma comment(lib, "winhttp.lib")
 #endif
 
@@ -115,7 +122,7 @@ bool validUtf8(std::string_view s) {
     return true;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 std::wstring widen(std::string_view s) {
     if (s.empty()) return {};
     const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
@@ -426,7 +433,7 @@ std::string brokerHost(std::string_view url) {
 
 namespace {
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 // One WebSocket connection. The reader thread blocks in WinHttpWebSocketReceive; abort() closes the socket handle
 // from another thread, which makes that call return.
 struct Conn {
@@ -517,6 +524,121 @@ std::shared_ptr<Conn> openSocket(const BrokerUrl& b, const std::shared_ptr<Conn>
     }
     return conn;
 }
+#elif defined(ST_XP)
+// One WebSocket connection over libcurl (Windows XP: WinHTTP has no WebSocket API). The reader thread waits in
+// select()/curl_ws_recv; abort() shuts the socket down from another thread, which makes that call return. `ws` is set
+// once the upgrade is done (null again after abort()), as on Windows.
+struct Conn {
+    CURL* curl = nullptr;
+    uint64_t proxyGeneration = 0;
+    std::atomic<uintptr_t> sock{static_cast<uintptr_t>(~0)};   // the connected socket (CURLINFO_ACTIVESOCKET)
+    std::atomic<bool> ws{false};                              // the upgrade is done
+    std::atomic<bool> aborted{false};
+    std::mutex lock;                                          // curl_ws_send / curl_ws_recv on one handle
+
+    void abort() {
+        aborted = true;
+        ws = false;
+        const uintptr_t s = sock.exchange(static_cast<uintptr_t>(~0));
+        if (s != static_cast<uintptr_t>(~0)) ::shutdown(static_cast<SOCKET>(s), SD_BOTH);
+    }
+    ~Conn() {
+        abort();
+        if (curl) curl_easy_cleanup(curl);
+    }
+};
+
+std::shared_ptr<Conn> openSocket(const BrokerUrl& b, const std::shared_ptr<Conn>& conn, std::string& err) {
+    conn->proxyGeneration = proxy::generation();
+    CURL* c = curl_easy_init();
+    if (!c) {
+        err = "curl_easy_init failed";
+        return nullptr;
+    }
+    conn->curl = c;
+    const std::string url = (b.secure ? "wss://" : "ws://") + b.host + ":" + std::to_string(b.port) + b.path;
+    curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+    // The handshake only: past it the handle is a plain WebSocket (curl_ws_send / curl_ws_recv).
+    curl_easy_setopt(c, CURLOPT_CONNECT_ONLY, 2L);
+    curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 15L);
+    curl_easy_setopt(c, CURLOPT_USERAGENT, "ShadeTube/jam");
+    curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 1L);
+    xp::applyCaToCurl(c);   // XP has no usable system root store: verify against the bundled Mozilla bundle
+    curl_slist* headers = curl_slist_append(nullptr, "Sec-WebSocket-Protocol: mqtt");
+    curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
+    proxy::applyToCurl(c, url);
+    const CURLcode rc = curl_easy_perform(c);
+    curl_slist_free_all(headers);
+    curl_easy_setopt(c, CURLOPT_HTTPHEADER, nullptr);
+    if (conn->aborted) {
+        err = "cancelled";
+        return nullptr;
+    }
+    if (rc != CURLE_OK) {
+        err = std::string("connect: ") + curl_easy_strerror(rc);
+        return nullptr;
+    }
+    curl_socket_t s = CURL_SOCKET_BAD;
+    curl_easy_getinfo(c, CURLINFO_ACTIVESOCKET, &s);
+    if (s == CURL_SOCKET_BAD) {
+        err = "connect: no socket";
+        return nullptr;
+    }
+    conn->sock = static_cast<uintptr_t>(s);
+    conn->ws = true;
+    return conn;
+}
+
+// One WebSocket message (binary, continuation frames joined). 1 = a message in `out`, 0 = closed by the broker,
+// -1 = error or a minute of silence (keep-alive notices a dead connection much sooner).
+int recvFrame(Conn& c, Bytes& out, std::string& why) {
+    for (int idle = 0;;) {
+        if (c.aborted) {
+            why = "closed";
+            return 0;
+        }
+        uint8_t chunk[16 * 1024];
+        size_t got = 0;
+        const curl_ws_frame* meta = nullptr;
+        std::unique_lock lk(c.lock);
+        const CURLcode rc = curl_ws_recv(c.curl, chunk, sizeof chunk, &got, &meta);
+        lk.unlock();
+        if (rc == CURLE_AGAIN) {
+            // Nothing buffered: wait up to 250 ms so abort() is noticed (4 x 250 ms a second for the timeout below).
+            const uintptr_t raw = c.sock.load();
+            if (raw != static_cast<uintptr_t>(~0)) {
+                fd_set rd;
+                FD_ZERO(&rd);
+                FD_SET(static_cast<SOCKET>(raw), &rd);
+                timeval tv{0, 250'000};
+                const int sel = ::select(static_cast<int>(static_cast<SOCKET>(raw)) + 1, &rd, nullptr, nullptr, &tv);
+                if (sel == SOCKET_ERROR) {
+                    why = "receive: socket error";
+                    return -1;
+                }
+            }
+            if (++idle >= 240) {
+                why = "receive: timed out";
+                return -1;
+            }
+            continue;
+        }
+        idle = 0;
+        if (rc != CURLE_OK) {
+            why = std::string("receive: ") + curl_easy_strerror(rc);
+            return -1;
+        }
+        if (!meta) continue;
+        if (meta->flags & CURLWS_CLOSE) {
+            why = "closed by the broker";
+            return 0;
+        }
+        if (meta->flags & CURLWS_PING) continue;   // libcurl answers the pong itself
+        if (got) out.insert(out.end(), chunk, chunk + got);
+        if (!(meta->flags & CURLWS_CONT)) return 1;   // last frame of the message
+    }
+}
 #else
 // One WebSocket connection (app/WebSocketClient_linux: RFC 6455 over core/Proxy's connection + OpenSSL). The reader
 // thread blocks in receive(); abort() cuts the socket from another thread, which makes that call return. `ws` is set
@@ -586,16 +708,16 @@ struct Client::Impl : std::enable_shared_from_this<Impl> {
     }
 
     void readerLoop(std::shared_ptr<Conn> c) {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
         SetThreadDescription(GetCurrentThread(), L"st-jam-mqtt-rx");
-#else
+#elif !defined(_WIN32)
         nameThread("st-jam-mqtt-rx");
 #endif
         StreamDecoder dec;
         Bytes buf(64 * 1024);
         std::string why;
         for (;;) {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
             HINTERNET ws = c->ws.load();
             if (!ws) {
                 why = "closed";
@@ -613,6 +735,23 @@ struct Client::Impl : std::enable_shared_from_this<Impl> {
                 break;
             }
             dec.feed(std::span(buf.data(), read));
+#elif defined(ST_XP)
+            if (!c->ws.load()) {
+                why = "closed";
+                break;
+            }
+            buf.clear();
+            std::string rwhy;
+            const int r = recvFrame(*c, buf, rwhy);
+            if (r == 0) {
+                why = rwhy.empty() ? "closed" : rwhy;
+                break;
+            }
+            if (r < 0) {
+                why = rwhy;
+                break;
+            }
+            dec.feed(std::span(buf.data(), buf.size()));
 #else
             net::WebSocketClient* ws = c->ws.load();
             if (!ws) {
@@ -701,12 +840,18 @@ struct Client::Impl : std::enable_shared_from_this<Impl> {
     }
 
     bool sendRaw(const std::shared_ptr<Conn>& c, const Bytes& data) {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
         HINTERNET ws = c->ws.load();
         if (!ws) return false;
         const DWORD e = WinHttpWebSocketSend(ws, WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE,
                                              const_cast<uint8_t*>(data.data()), static_cast<DWORD>(data.size()));
         if (e != NO_ERROR) return false;
+#elif defined(ST_XP)
+        if (!c->ws.load()) return false;
+        std::lock_guard wsLock(c->lock);
+        size_t sent = 0;
+        const CURLcode rc = curl_ws_send(c->curl, data.data(), data.size(), &sent, 0, CURLWS_BINARY);
+        if (rc != CURLE_OK || sent != data.size()) return false;
 #else
         net::WebSocketClient* ws = c->ws.load();
         if (!ws || !ws->sendBinary(data)) return false;
@@ -723,9 +868,9 @@ struct Client::Impl : std::enable_shared_from_this<Impl> {
     }
 
     void run() {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
         SetThreadDescription(GetCurrentThread(), L"st-jam-mqtt");
-#else
+#elif !defined(_WIN32)
         nameThread("st-jam-mqtt");
 #endif
         std::mt19937 rng(std::random_device{}());
@@ -797,9 +942,16 @@ struct Client::Impl : std::enable_shared_from_this<Impl> {
                         // Left on purpose (stop / restart) after a DISCONNECT: closing the socket at once could drop
                         // what is still in flight (the last messages of a session). Close the WebSocket properly and
                         // give the broker a moment to read everything and hang up.
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
                         if (HINTERNET ws = c->ws.load())
                             WinHttpWebSocketShutdown(ws, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
+#elif defined(ST_XP)
+                        {
+                            std::lock_guard lk(c->lock);
+                            size_t sent = 0;
+                            static const uint8_t kEmpty = 0;
+                            curl_ws_send(c->curl, &kEmpty, 0, &sent, 0, CURLWS_CLOSE);
+                        }
 #else
                         if (net::WebSocketClient* ws = c->ws.load()) ws->close();
 #endif

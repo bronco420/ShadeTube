@@ -3,7 +3,9 @@
 // Windows these are Direct2D / DirectWrite COM objects and this is WRL's ComPtr; elsewhere they are gfx's own
 // reference-counted objects (AddRef / Release) and this is a minimal ComPtr with the same members, so code that keeps
 // them is written once.
-#ifdef _WIN32
+#include "gfx/Backend.h"
+
+#if defined(_WIN32) && !defined(ST_XP)
 #include <wrl/client.h>
 
 namespace st::gfx {

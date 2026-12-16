@@ -21,7 +21,7 @@ constexpr int kBuildsPerFrame = 3;
 double g_budgetFrame = -1;
 int g_builds = 0;
 
-#ifdef _WIN32   // Linux lays the lines out as text each frame: no shapes to budget
+#if defined(_WIN32) && !defined(ST_XP)   // Linux lays the lines out as text each frame: no shapes to budget
 bool takeBuild() {
     if (ui::frame::now() != g_budgetFrame) {
         g_budgetFrame = ui::frame::now();
@@ -33,7 +33,7 @@ bool takeBuild() {
 }
 #endif
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 // The karaoke fill's gradient (sung -> rest), kept while its colors stay; a device object, so the idle release drops it.
 struct FillBrush {
     ComPtr<ID2D1LinearGradientBrush> brush;
@@ -72,7 +72,7 @@ const gfx::TextShape* readyShape(Canvas& c, gfx::Text& text, gfx::TextShape& sha
                                  gfx::TextLayout*& layout) {
     layout = text.layout(width);
     if (!layout) return nullptr;
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     // Dev: SHADETUBE_LYRICS_SHAPES=0 draws the lines as text (A/B of quality and cost).
     static const bool shapes = [] {
         wchar_t v[8] = {};
@@ -96,7 +96,7 @@ const gfx::TextShape* readyShape(Canvas& c, gfx::Text& text, gfx::TextShape& sha
 }
 
 // The text fallback: unscaled as Canvas::text draws (on whole pixels), scaled under the same transform as the shape.
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 void drawLayout(Canvas& c, IDWriteTextLayout* layout, const Place& at, ID2D1Brush* brush) {
     auto* dc = c.dc();
     if (std::abs(at.scale - 1.f) < 1e-4f) {
@@ -189,7 +189,7 @@ bool LineMotion::moving() const {
 void draw(Canvas& c, gfx::Text& text, gfx::TextShape& shape, float width, const Place& at, const Color& color, float maxZoom) {
     if (text.empty() || color.a <= 0.001f || width <= 0) return;
     gfx::TextLayout* layout = nullptr;
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     if (const auto* s = readyShape(c, text, shape, width, maxZoom, layout)) {
         s->draw(c, at.origin, c.solid(color), at.scale, at.anchor);
         return;
@@ -208,7 +208,7 @@ void drawFill(Canvas& c, gfx::Text& text, gfx::TextShape& shape, float width, co
     const auto* s = readyShape(c, text, shape, width, 1.f, layout);
     if (!layout) return;
     feather = std::max(1.f, feather);
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     auto brushFor = [&](size_t row) -> ID2D1Brush* {
         const float f = row < fill.size() ? fill[row] : -1e9f;
         if (f > 1e8f) return c.solid(sung);

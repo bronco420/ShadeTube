@@ -8,6 +8,7 @@
 
 #include <curl/curl.h>
 
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 
@@ -90,6 +91,10 @@ private:
 
         CURL* h = curl.get();
         curl_easy_setopt(h, CURLOPT_URL, request.url.c_str());
+#ifdef ST_XP
+        if (const char* ca = std::getenv("SSL_CERT_FILE"))
+            curl_easy_setopt(h, CURLOPT_CAINFO, ca);
+#endif
         curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
         curl_easy_setopt(h, CURLOPT_MAXREDIRS, 10L);
         curl_easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");  // all supported encodings, auto-decompress

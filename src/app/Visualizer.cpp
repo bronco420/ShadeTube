@@ -790,9 +790,16 @@ void Visualizer::paint(Canvas& c) {
         if (moving) {
             const double period = win->refreshPeriod();
             const int every = period > 0 ? std::max(1, static_cast<int>(std::lround(kFrameMs / period))) : 1;
+#ifdef ST_XP
+            // Software rendering on a single core: 12 fps is plenty for the visualizer and leaves the CPU to the
+            // audio engine (requestNext()/requestNextEvery() would redraw continuously, there is no GPU sync).
+            (void)every;
+            win->invalidateAfter(motion_ ? 80.0 : kReducedFrameMs);
+#else
             if (!motion_) win->invalidateAfter(kReducedFrameMs);
             else if (every == 1) ui::frame::requestNext();
             else ui::frame::requestNextEvery(every);   // presented with that sync interval: evenly paced
+#endif
         } else if (drift > 0) {
             win->invalidateAfter(drift);
         }

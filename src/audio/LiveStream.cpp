@@ -4,7 +4,7 @@
 #include "audio/Platform.h"
 #include "core/Log.h"
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #include <bcrypt.h>
 #else
 extern "C" {
@@ -46,8 +46,8 @@ bool looksLikeFmp4(const std::string& d) {
 // AES-128-CBC with PKCS#7 padding (HLS METHOD=AES-128), in place.
 bool aes128Decrypt(std::string& data, const std::string& key, std::array<uint8_t, 16> iv) {
     if (key.size() != 16 || data.empty() || data.size() % 16 != 0) return false;
-#ifndef _WIN32
-    // FFmpeg's AES (libavutil, already linked for the decoders).
+#if !defined(_WIN32) || defined(ST_XP)
+    // FFmpeg's AES (libavutil, already linked for the decoders). Windows XP: BCrypt is Vista+, and libavutil is here.
     AVAES* aes = av_aes_alloc();
     if (!aes) return false;
     bool done = av_aes_init(aes, reinterpret_cast<const uint8_t*>(key.data()), 128, 1) == 0;

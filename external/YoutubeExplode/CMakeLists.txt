@@ -13,7 +13,7 @@ option(YTE_BUILD_EXAMPLES "Build the example console program" ON)
 option(YTE_BUILD_TESTS "Build the offline unit tests" ON)
 
 # HTTP backend: WinHTTP (native, no dependencies) on Windows, libcurl elsewhere.
-if(WIN32)
+if(WIN32 AND NOT ST_XP)
     set(YTE_DEFAULT_HTTP_BACKEND "WINHTTP")
 else()
     set(YTE_DEFAULT_HTTP_BACKEND "CURL")
@@ -94,6 +94,19 @@ if(MSVC)
     target_compile_definitions(YoutubeExplode PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
 else()
     target_compile_options(YoutubeExplode PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(WIN32 AND ST_XP)
+    # Windows XP: the library's own Windows code asks for Vista+ text APIs (NormalizeString, LCMapStringEx,
+    # CompareStringOrdinal...), which src/core/XpCompat.h maps onto the XP shims. Same pre-include as the app's targets.
+    target_compile_definitions(YoutubeExplode PRIVATE
+        UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS
+        _WIN32_WINNT=0x0501 WINVER=0x0501 ST_XP=1)
+    target_compile_options(YoutubeExplode PRIVATE
+        "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${CMAKE_SOURCE_DIR}/src/core/XpCompat.h>")
+    target_include_directories(YoutubeExplode PRIVATE ${CMAKE_SOURCE_DIR}/src)
+    # st_xp_shims is linked by st_core (which every ShadeTube target goes through); linking it here as well would put it
+    # in YoutubeExplode's exported target list, where the stub library is unknown.
 endif()
 
 if(YTE_BUILD_EXAMPLES)

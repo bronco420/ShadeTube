@@ -24,7 +24,8 @@
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
-#else
+#endif
+#if !defined(_WIN32) || defined(ST_XP)
 #include "app/WinCompat_linux.h"
 #include "ui/Clipboard.h"
 #include "ui/FileDialog.h"
@@ -735,7 +736,7 @@ std::wstring safeFileName(std::wstring w) {
 fs::path askLrcFile(const std::wstring& name) {
     wchar_t dev[MAX_PATH] = {};
     if (GetEnvironmentVariableW(L"SHADETUBE_LYRICS_EXPORT", dev, MAX_PATH) > 0) return dev;
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
     ui::filedialog::Options o;
     o.title = tr(L"Sözleri .lrc olarak dışa aktar");
     o.fileName = safeFileName(name) + L".lrc";

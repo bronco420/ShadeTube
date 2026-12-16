@@ -27,6 +27,7 @@
 #include <cstdlib>
 #endif
 
+#include <filesystem>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -140,7 +141,7 @@ private:
             if (url_.rfind("file:", 0) == 0) {
                 const std::string path = playlistio::pathFromFileUri(url_);
 #ifdef _WIN32
-                std::ifstream f(toWide(path), std::ios::binary);
+                std::ifstream f(std::filesystem::path(toWide(path)), std::ios::binary);
 #else
                 std::ifstream f(path, std::ios::binary);   // UTF-8, as the file system takes it
 #endif

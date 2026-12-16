@@ -12,6 +12,7 @@
 #include "app/Router.h"
 #include "app/SmartListsPage.h"
 #include "app/Together.h"
+#include "core/CallbackConv.h"
 #include "core/Dispatcher.h"
 #include "core/I18n.h"
 #include "core/Log.h"
@@ -873,7 +874,7 @@ void initBlends() {
                     g_devAgree = true;
                 }
                 if (wchar_t file[1024]; GetEnvironmentVariableW(L"SHADETUBE_BLEND_INVITE_FILE", file, 1024) > 0) g_devInviteFile = file;
-                SetTimer(nullptr, 0, 6000, [](HWND, UINT, UINT_PTR timerId, DWORD) {
+                SetTimer(nullptr, 0, 6000, [](HWND, UINT, UINT_PTR timerId, DWORD) ST_CALLBACK {
                     KillTimer(nullptr, timerId);
                     wchar_t again[1024];
                     if (GetEnvironmentVariableW(L"SHADETUBE_BLEND", again, 1024) == 0) return;

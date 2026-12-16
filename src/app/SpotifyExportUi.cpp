@@ -24,7 +24,8 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
-#else
+#endif
+#if !defined(_WIN32) || defined(ST_XP)
 #include "app/WinCompat_linux.h"
 #include "ui/FileDialog.h"
 #endif
@@ -63,7 +64,7 @@ catmatch::Catalog activeCatalog() {
 std::vector<fs::path> pickFiles() {
     const std::wstring title = tr(L"Spotify verilerini seç"), kind = tr(L"Spotify verileri (ZIP, JSON)");
     std::vector<fs::path> files;
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
     ui::filedialog::Options o;
     o.title = title;
     o.acceptLabel = tr(L"İçe aktar");

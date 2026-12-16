@@ -1054,7 +1054,13 @@ void showTrackMenu(const std::vector<Track>& picked, gfx::Point windowPos, const
 // Formatting
 
 std::wstring greeting() {
-#ifdef _LIBCPP_VERSION
+#if defined(_WIN32) && defined(ST_XP)
+    // libc++ for Windows has neither localtime_r nor a time zone database, and XP has no current_zone(): the
+    // system's local time is what the greeting wants.
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    const int h = now.wHour;
+#elif defined(_LIBCPP_VERSION)
     // libc++ (macOS, Android) has no time zone database (current_zone): the C library's local time.
     const std::time_t secs = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
     std::tm local{};

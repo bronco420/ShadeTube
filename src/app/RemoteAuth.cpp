@@ -7,11 +7,21 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#ifndef ST_XP
 #include <bcrypt.h>
+#endif
 #include <wincrypt.h>
 #else
 #include "core/Secret.h"
 
+#include <openssl/crypto.h>
+#include <openssl/evp.h>
+#include <openssl/rand.h>
+#endif
+
+#ifdef ST_XP
+// Windows XP: bcrypt.dll is Vista+, so SHA-256 and the random bytes come from the OpenSSL libcrypto the XP build
+// links; DPAPI (crypt32) works on XP, so protect / unprotect stay the Windows ones.
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
@@ -59,6 +69,16 @@ std::string unprotect(std::string enc) {
     return plain;
 }
 
+#ifdef ST_XP
+// Windows XP: the same three helpers on the OpenSSL libcrypto the XP build links (BCrypt is Vista+): OPENSSL_cleanse
+// wipes, RAND_bytes is the system RNG and EVP_Digest the same SHA-256 digest.
+void secureZero(void* p, size_t n) { OPENSSL_cleanse(p, n); }
+bool fillRandom(uint8_t* p, size_t n) { return RAND_bytes(p, static_cast<int>(n)) == 1; }
+void sha256(std::string_view data, uint8_t (&digest)[32]) {
+    unsigned int n = 0;
+    EVP_Digest(data.data(), data.size(), digest, &n, EVP_sha256(), nullptr);
+}
+#else
 void secureZero(void* p, size_t n) { SecureZeroMemory(p, n); }
 bool fillRandom(uint8_t* p, size_t n) {
     return BCRYPT_SUCCESS(BCryptGenRandom(nullptr, p, static_cast<ULONG>(n), BCRYPT_USE_SYSTEM_PREFERRED_RNG));
@@ -67,6 +87,7 @@ void sha256(std::string_view data, uint8_t (&digest)[32]) {
     BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, reinterpret_cast<PUCHAR>(const_cast<char*>(data.data())),
                static_cast<ULONG>(data.size()), digest, sizeof digest);
 }
+#endif
 #else
 // Linux: core/Secret (AES-GCM, the user's key in the Secret Service) does DPAPI's job; OpenSSL the rest.
 std::string protect(const std::string& plain) {

@@ -213,9 +213,9 @@ std::wstring linkAction(const Link& link) {
     case Kind::MbArtist: return tr(L"Sanatçıyı aç");
     case Kind::JamInvite: return tr(L"Oturuma katıl");
     case Kind::BlendInvite: return tr(L"Blend'e katıl");
-    case Kind::SpotifyTrack:   // Spotify links: nothing opens them (openLink() says so)
-    case Kind::SpotifyAlbum:
-    case Kind::SpotifyPlaylist:
+    case Kind::SpotifyTrack: return tr(L"Şarkıyı çal");
+    case Kind::SpotifyAlbum: return tr(L"Albümü aç");
+    case Kind::SpotifyPlaylist: return tr(L"Yerel listeye aktar");
     case Kind::SpotifyArtist:
     case Kind::SpotifyShow:
     case Kind::SpotifyUser:
@@ -235,7 +235,10 @@ const char* linkIcon(const Link& link) {
 }
 
 bool linkOpens(const Link& link) {
-    return link.kind != Kind::None && link.kind != Kind::Unsupported && link.service != Service::Spotify;
+    if (link.kind == Kind::None || link.kind == Kind::Unsupported) return false;
+    if (link.service == Service::Spotify)
+        return link.kind == Kind::SpotifyTrack || link.kind == Kind::SpotifyAlbum || link.kind == Kind::SpotifyPlaylist;
+    return true;
 }
 
 bool openLink(const Link& link) {
@@ -262,9 +265,19 @@ bool openLink(const Link& link) {
               true);
         return true;
     }
-    if (link.service == Service::Spotify) {   // Spotify's catalog is not asked: none of its links can be opened
-        toast(tr(L"Spotify bağlantıları açılamıyor"), true);
-        return true;
+    if (link.service == Service::Spotify) {
+        // Spotify's public embed data (no account needed): tracks play through the catalog match, albums and playlists
+        // go through the same import/open flow as the other services (app/ServiceImport).
+        switch (link.kind) {
+        case Kind::SpotifyTrack:
+        case Kind::SpotifyAlbum:
+        case Kind::SpotifyPlaylist:
+            transfer::openServiceLink(link);
+            return true;
+        default:
+            toast(tr(L"Spotify bağlantıları açılamıyor"), true);
+            return true;
+        }
     }
     if (link.kind == Kind::Unsupported) {
         toast(tr(L"Bu bağlantı açılamıyor"), true);
@@ -296,7 +309,7 @@ bool openLink(const Link& link) {
     case Kind::ServiceAlbum:
     case Kind::ServiceTrack:
     case Kind::ServiceShortLink: transfer::openServiceLink(link); break;
-    case Kind::SpotifyTrack:   // (refused above)
+    case Kind::SpotifyTrack:   // (handled before the switch)
     case Kind::SpotifyAlbum:
     case Kind::SpotifyPlaylist:
     case Kind::SpotifyArtist:

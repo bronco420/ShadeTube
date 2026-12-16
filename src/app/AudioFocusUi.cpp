@@ -4,6 +4,7 @@
 #include "app/AudioFocus.h"
 #include "app/Features.h"
 #include "app/SettingsWidgets.h"
+#include "core/CallbackConv.h"
 #include "core/Dispatcher.h"
 #include "core/I18n.h"
 #include "core/Log.h"
@@ -92,7 +93,7 @@ void act(Action a, bool call) {
         // A moment later: the engine first moves its stream to the device that came back (audio/WasapiOutput), so
         // nothing plays on the speakers on the way.
 #ifdef _WIN32
-        SetTimer(nullptr, 0, call ? 600 : 1500, [](HWND, UINT, UINT_PTR id, DWORD) {
+        SetTimer(nullptr, 0, call ? 600 : 1500, [](HWND, UINT, UINT_PTR id, DWORD) ST_CALLBACK {
             KillTimer(nullptr, id);
             if (!pausedHere()) return;
             fs().acting = true;
@@ -139,13 +140,13 @@ void handle(const Watcher::Event& e) {
 void startDemo() {
     wchar_t buf[32] = {};
     if (GetEnvironmentVariableW(L"SHADETUBE_AUDIOFOCUS_DEMO", buf, 32) == 0) return;
-    SetTimer(nullptr, 0, 4000, [](HWND, UINT, UINT_PTR id, DWORD) {
+    SetTimer(nullptr, 0, 4000, [](HWND, UINT, UINT_PTR id, DWORD) ST_CALLBACK {
         KillTimer(nullptr, id);
         wchar_t what[32] = {};
         GetEnvironmentVariableW(L"SHADETUBE_AUDIOFOCUS_DEMO", what, 32);
         if (std::wstring(what) == L"call") {
             handle({Watcher::Event::Kind::CallStarted, {}, false});
-            SetTimer(nullptr, 0, 6000, [](HWND, UINT, UINT_PTR id2, DWORD) {
+            SetTimer(nullptr, 0, 6000, [](HWND, UINT, UINT_PTR id2, DWORD) ST_CALLBACK {
                 KillTimer(nullptr, id2);
                 handle({Watcher::Event::Kind::CallEnded, {}, false});
             });

@@ -4,6 +4,9 @@
 // (DNS cache, TLS sessions, connection pool) for every request of the process, as the WinHTTP session was.
 #include "core/Http.h"
 
+#ifdef ST_XP
+#include "core/CaBundle_xp.h"
+#endif
 #include "core/HttpInternal.h"
 #include "core/Log.h"
 #include "core/Proxy.h"
@@ -196,6 +199,8 @@ void prepare(CURL* h, const std::string& url) {
 #ifdef __ANDROID__
     // OpenSSL ignores SSL_CERT_FILE in an app (it runs with AT_SECURE): the bundle main_android.cpp writes, by name.
     if (const char* ca = std::getenv("SSL_CERT_FILE")) curl_easy_setopt(h, CURLOPT_CAINFO, ca);
+#elif defined(ST_XP)
+    st::xp::applyCaToCurl(h);
 #endif
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
 #if LIBCURL_VERSION_NUM >= 0x075500

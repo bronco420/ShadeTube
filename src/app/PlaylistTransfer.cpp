@@ -17,6 +17,7 @@
 #include "app/Source.h"
 #include "app/SystemOpen.h"
 #include "catalog/TrackKind.h"
+#include "core/CallbackConv.h"
 #include "core/Http.h"
 #include "core/I18n.h"
 #include "core/Log.h"
@@ -34,10 +35,13 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
-#else
+#endif
+#if !defined(_WIN32) || defined(ST_XP)
 #include "app/WinCompat_linux.h"
 #include "ui/FileDialog.h"
 
+#endif
+#ifndef _WIN32
 #include <glib.h>   // g_get_user_special_dir
 #endif
 
@@ -127,7 +131,7 @@ std::wstring safeFileName(const std::string& name) {
 // Save dialog owned by the main window: the file and the format (the type picked; a typed extension of another
 // known format wins). Modal: call it posted, outside a widget event.
 bool askSaveFile(const std::string& name, fs::path& file, pio::Format& format) {
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
     // Linux: the format is the chosen name's extension; the one picked last time is offered first (and added to a name
     // without one); the first time it starts in Music.
     static constexpr pio::Format kFormats[] = {pio::Format::M3U, pio::Format::CSV, pio::Format::XSPF, pio::Format::JSON};
@@ -145,7 +149,15 @@ bool askSaveFile(const std::string& name, fs::path& file, pio::Format& format) {
                 o.filters.push_back({names[i], {L"*" + toWide(pio::extension(kFormats[i]))}});
     o.defaultExtension = toWide(pio::extension(last)).substr(1);
     if (!lastFolder.empty()) o.folder = lastFolder;
+#ifdef ST_XP
+    else {
+        // XP has no g_get_user_special_dir (GLib) and no SHGetKnownFolderPath: the CSIDL folder.
+        wchar_t buf[MAX_PATH]{};
+        if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_MYMUSIC, nullptr, 0, buf))) o.folder = buf;
+    }
+#else
     else if (const char* music = g_get_user_special_dir(G_USER_DIRECTORY_MUSIC)) o.folder = music;
+#endif
     file = ui::filedialog::save(ctx().window, o);
     if (file.empty()) return false;
     lastFolder = file.parent_path();
@@ -446,7 +458,7 @@ void runImport(std::function<pio::Parsed(const CT&)> read, std::wstring source) 
     auto* matcher = ctx().matcher;
     ++g_reading;
     // Most files read at once; a long list (or a YouTube playlist) says so when it isn't done within a second.
-    SetTimer(nullptr, 0, 1000, [](HWND, UINT, UINT_PTR id, DWORD) {
+    SetTimer(nullptr, 0, 1000, [](HWND, UINT, UINT_PTR id, DWORD) ST_CALLBACK {
         KillTimer(nullptr, id);
         if (g_reading > 0) toast(tr(L"Liste okunuyor…"));
     });
@@ -467,7 +479,7 @@ void runImport(std::function<pio::Parsed(const CT&)> read, std::wstring source) 
 }
 
 void pickImportFile() {
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
     ui::filedialog::Options o;
     o.title = tr(L"Çalma listesi içe aktar");
     o.acceptLabel = tr(L"İçe aktar");
@@ -868,6 +880,10 @@ void importFromLink(links::Service service) {
             title = tr(L"TIDAL'dan içe aktar");
             example = L"https://tidal.com/playlist/…";
             break;
+        case links::Service::Spotify:
+            title = tr(L"Spotify'dan içe aktar");
+            example = L"https://open.spotify.com/playlist/…";
+            break;
         default: break;
         }
         if (title.empty()) {
@@ -887,6 +903,11 @@ void importFromLink(links::Service service) {
             const auto link = links::parse(box->text());
             switch (link.kind) {
             case links::Kind::YouTubePlaylist: return importYouTubePlaylist(link.id);
+            case links::Kind::SpotifyPlaylist:
+            case links::Kind::SpotifyAlbum:
+            case links::Kind::SpotifyTrack:   // svc::ref reads the Spotify kinds directly
+                Dispatcher::post([link] { openServiceLinkImpl(link, true); });
+                return;
             case links::Kind::ServicePlaylist:
             case links::Kind::ServiceAlbum:
             case links::Kind::ServiceTrack:
@@ -953,6 +974,7 @@ void openServiceLink(const links::Link& link) { openServiceLinkImpl(link, false)
 std::vector<ui::MenuItem> importMenuItems() {
     return {{tr(L"Dosyadan içe aktar…"), "folder", L"", [] { importFromFile(); }},
             {tr(L"YouTube listesinden içe aktar…"), "youtube-source", L"", [] { importFromLink(links::Service::YouTube); }},
+            {tr(L"Spotify'dan içe aktar…"), "spotify-link", L"", [] { importFromLink(links::Service::Spotify); }},
             {tr(L"Deezer'dan içe aktar…"), "link", L"", [] { importFromLink(links::Service::Deezer); }},
             {tr(L"Apple Music'ten içe aktar…"), "link", L"", [] { importFromLink(links::Service::AppleMusic); }},
             {tr(L"TIDAL'dan içe aktar…"), "link", L"", [] { importFromLink(links::Service::Tidal); }}};

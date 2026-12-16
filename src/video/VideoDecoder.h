@@ -27,7 +27,7 @@
 // slots and the seek / skip rules are the same code (VideoDecoder.cpp).
 #include "video/Fmp4Index.h"
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #include <d3d11.h>
 #include <wrl/client.h>
 #endif
@@ -41,7 +41,7 @@
 #include <thread>
 #include <vector>
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 struct ID2D1Multithread;
 #endif
 
@@ -78,13 +78,13 @@ public:
         int slot = -1;
     };
     struct Slot {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
         Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;   // hardware: NV12
 #endif
         std::vector<uint8_t> pixels;                         // software: BGRA, width * 4 per row
     };
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     // `device` / `d2dLock`: the app's device (multithread protected) and its Direct2D factory's lock, or nullptr for
     // software decoding. Starts the thread at once; frames begin at `startUs`.
     VideoDecoder(Source source, ID3D11Device* device, ID2D1Multithread* d2dLock, int64_t startUs);
@@ -125,7 +125,7 @@ private:
     void start(int64_t startUs);    // the constructors' common part: the free slots, the first seek, the thread
     void run();
     bool open();                    // the download (and the segment index), then openReader()
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     // A Source Reader on the buffer (hardware: DXVA, falling back to software); with a segment index, on a view that
     // starts at the segment holding `atUs`.
     bool openReader(bool hardware, int64_t atUs);
@@ -139,12 +139,12 @@ private:
     void fail(std::string message);
 
     Source source_;
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID2D1Multithread> d2dLock_;
 #endif
     std::shared_ptr<audio::ProgressiveBuffer> buffer_;
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     struct Mf;   // Media Foundation objects (decode thread only)
     std::unique_ptr<Mf> mf_;
 #else

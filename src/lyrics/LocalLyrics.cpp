@@ -192,8 +192,10 @@ std::optional<Lyrics> parseSylt(std::string_view d) {
 
 // ---- Windows property system -----------------------------------------------------------------------------------
 
-#ifndef _WIN32
-// Linux has no shell property system: FLAC / Ogg / M4A lyrics tags are not read yet (sidecar .lrc and ID3 frames are).
+#if !defined(_WIN32) || defined(ST_XP)
+// No shell property system (Linux never had one; Windows XP precedes it - SHGetPropertyStoreFromParsingName and the
+// music properties are Vista+): lyrics stored in FLAC / Ogg / M4A tags are not read yet (sidecar .lrc and ID3 frames
+// are).
 std::string propertyLyrics(const fs::path&) { return {}; }
 #else
 std::string propertyLyrics(const fs::path& path) {

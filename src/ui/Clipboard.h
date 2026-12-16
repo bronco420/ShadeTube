@@ -15,7 +15,7 @@ namespace clipboard {
 
 void setText(Window* owner, const std::wstring& text);
 void readText(Window* owner, std::function<void(std::wstring text)> done);
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
 // An image (premultiplied BGRA), offered as image/png and the other formats GDK converts a texture to.
 bool setImage(const uint8_t* bgra, int width, int height, int stride);
 #endif

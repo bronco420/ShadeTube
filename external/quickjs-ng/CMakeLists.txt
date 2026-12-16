@@ -9,6 +9,12 @@ set_target_properties(quickjs_ng PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON
 target_compile_definitions(quickjs_ng PRIVATE _GNU_SOURCE)
 if(WIN32)
     target_compile_definitions(quickjs_ng PRIVATE WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0601)
+    if(ST_XP)
+        # Windows XP: 5.01 (no condition variables: cutils.h builds with JS_HAVE_THREADS 0, see the ST_XP there), no C11
+        # atomics (clang's 64-bit ones want libatomic, which the XP sysroot has not), and the engine's JS Worker /
+        # Atomics objects - which the app never uses, it only runs YouTube's cipher code - are left out.
+        target_compile_definitions(quickjs_ng PRIVATE _WIN32_WINNT=0x0501 WINVER=0x0501 ST_XP=1 __STDC_NO_ATOMICS__)
+    endif()
 else()
     target_link_libraries(quickjs_ng PUBLIC m)
 endif()

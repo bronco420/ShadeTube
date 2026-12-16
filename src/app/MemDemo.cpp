@@ -5,6 +5,7 @@
 #include "app/MemProfile.h"
 #include "app/Router.h"
 #include "app/Visualizer.h"
+#include "core/CallbackConv.h"
 #include "core/Log.h"
 #include "core/MemoryStats.h"
 #include "core/Paths.h"
@@ -141,6 +142,12 @@ void report(const std::string& label) {
                 mb(gpu.local), mb(gpu.nonLocal), mb(im.bytes));
 }
 
+#ifdef _WIN32
+// The wheel thread's body (defined below): CreateThread needs a plain __stdcall function and a captureless lambda is
+// __cdecl on i686, so the body sits outside and is declared here.
+DWORD WINAPI wheelThreadEntry(void* p);
+#endif
+
 void wheel(int notches) {
     auto* w = ctx().window;
     if (!w) return;
@@ -152,7 +159,7 @@ void wheel(int notches) {
     left = notches < 0 ? -notches : notches;
     delta = notches < 0 ? 1.f : -1.f;
     if (timer) KillTimer(nullptr, timer);
-    timer = SetTimer(nullptr, 0, 60, [](HWND, UINT, UINT_PTR id, DWORD) {
+    timer = SetTimer(nullptr, 0, 60, [](HWND, UINT, UINT_PTR id, DWORD) ST_CALLBACK {
         auto* win = ctx().window;
         if (!win || left <= 0) {
             KillTimer(nullptr, id);
@@ -173,21 +180,26 @@ void wheel(int notches) {
     const int n = notches < 0 ? -notches : notches;
     const short delta = static_cast<short>(notches < 0 ? WHEEL_DELTA : -WHEEL_DELTA);
     const HANDLE thread = CreateThread(
-        nullptr, 64 * 1024,
-        [](void* p) -> DWORD {
-            const auto* a = static_cast<std::tuple<HWND, POINT, int, short>*>(p);
-            const auto [hwnd, at, count, d] = *a;
-            delete a;
-            for (int i = 0; i < count; ++i) {
-                PostMessageW(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, d), MAKELPARAM(at.x, at.y));
-                Sleep(60);
-            }
-            return 0;
-        },
+        nullptr, 64 * 1024, wheelThreadEntry,
         new std::tuple<HWND, POINT, int, short>(h, pt, n, delta), STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
     if (thread) CloseHandle(thread);
 #endif
 }
+
+#ifdef _WIN32
+// The wheel thread's body: a plain __stdcall function, because CreateThread wants one and a captureless lambda is
+// __cdecl on i686 (the same reason the timers elsewhere use CALLBACK procedures).
+DWORD WINAPI wheelThreadEntry(void* p) {
+    const auto* a = static_cast<std::tuple<HWND, POINT, int, short>*>(p);
+    const auto [hwnd, at, count, d] = *a;
+    delete a;
+    for (int i = 0; i < count; ++i) {
+        PostMessageW(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, d), MAKELPARAM(at.x, at.y));
+        Sleep(60);
+    }
+    return 0;
+}
+#endif
 
 void run(const Step& s) {
     ST_LOG_INFO("memdemo", "{} {}", s.action, s.arg);
@@ -235,7 +247,7 @@ void run(const Step& s) {
     } else if (s.action == "gputrim") {
         gfx::Device::get().trimPool();
         g_afterStep = "gputrim";
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     } else if (s.action == "gpuclear") {
         if (auto* d = gfx::Device::get().d2dDevice()) d->ClearResources(0);
         g_afterStep = "gpuclear";
@@ -243,8 +255,8 @@ void run(const Step& s) {
         if (auto* d = gfx::Device::get().d2dDevice()) d->SetMaximumTextureMemory(std::stoull(s.arg) << 20);
         g_afterStep = "d2dcache";
 #else
-    } else if (s.action == "gpuclear" || s.action == "d2dcache") {   // Direct2D's caches: none on Linux (cairo)
-        ST_LOG_WARN("memdemo", "{}: Direct2D only (Windows)", s.action);
+    } else if (s.action == "gpuclear" || s.action == "d2dcache") {   // Direct2D's caches: none on Linux / XP (cairo)
+        ST_LOG_WARN("memdemo", "{}: Direct2D only (Windows 7+)", s.action);
         return;
 #endif
     } else if (s.action == "report") {

@@ -179,7 +179,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return 0;
     }
 
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+#ifdef ST_XP
+    // OleInitialize also sets up the drag-and-drop OLE state RegisterDragDrop needs. Calling CoInitializeEx first with
+    // COINIT_DISABLE_OLE1DDE makes the later OleInitialize fail on XP (flag mismatch): initialize OLE directly instead.
+    const HRESULT comResult = OleInitialize(nullptr);
+#else
+    const HRESULT comResult = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+#endif
     st::log::init();
     ST_LOG_INFO("app", "ShadeTube starting (AppUserModelID {})",
                 appIdSet                                    ? st::toUtf8(st::app::installer::appUserModelId())
@@ -239,7 +245,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     st::gfx::Device::get().shutdown();
     ST_LOG_INFO("app", "exit {}", code);
     st::log::shutdown();
+#ifdef ST_XP
+    if (SUCCEEDED(comResult)) OleUninitialize();
+#else
     CoUninitialize();
+#endif
     if (mutex) {
         ReleaseMutex(mutex);
         CloseHandle(mutex);

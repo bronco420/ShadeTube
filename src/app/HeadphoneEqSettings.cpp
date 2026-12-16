@@ -8,6 +8,7 @@
 #include "app/SystemOpen.h"
 #include "audio/AudioEngine.h"
 #include "audio/ParametricEq.h"
+#include "core/CallbackConv.h"
 #include "core/Async.h"
 #include "core/Dispatcher.h"
 #include "core/I18n.h"
@@ -24,10 +25,13 @@
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
-#else
+#endif
+#if !defined(_WIN32) || defined(ST_XP)
 #include "app/WinCompat_linux.h"
 #include "ui/FileDialog.h"
 
+#endif
+#ifndef _WIN32
 #include <glib.h>   // g_get_user_special_dir
 #endif
 
@@ -306,7 +310,7 @@ void showSearch(const Device& device) {
 // ---- import from a file -----------------------------------------------------------------------------------------
 
 std::wstring pickEqFile() {
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
     ui::filedialog::Options o;
     o.title = tr(L"Ekolayzer dosyası seç");
     o.filters = {{tr(L"Ekolayzer ayarları (.txt, .cfg)"), {L"*.txt", L"*.cfg"}}, {tr(L"Tüm dosyalar"), {L"*"}}};
@@ -427,7 +431,7 @@ public:
               });
         instance_ = this;
         ++count_;
-        if (!timer_) timer_ = SetTimer(nullptr, 0, 500, [](HWND, UINT, UINT_PTR, DWORD) {
+        if (!timer_) timer_ = SetTimer(nullptr, 0, 500, [](HWND, UINT, UINT_PTR, DWORD) ST_CALLBACK {
             if (instance_) instance_->refresh();
         });
         refresh();

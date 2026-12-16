@@ -17,7 +17,7 @@
 #include <memory>
 #include <vector>
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #include <mftransform.h>
 #include <wrl/client.h>
 #endif
@@ -34,7 +34,7 @@ public:
     // (Re)creates the decoder for the configuration of `f`. On failure `unsupported` says that no decoder on this
     // system accepts the format (as opposed to a transient error).
     HRESULT open(const live::Frame& f, bool& unsupported);
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     bool isOpen() const { return mft_ != nullptr || opus_ || vorbis_; }
 #else
     bool isOpen() const { return ff_ != nullptr || opus_ || vorbis_; }
@@ -59,7 +59,7 @@ private:
     uint32_t skip_ = 0;             // Opus pre-skip frames still to drop
     std::vector<float> pcm_;
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     HRESULT chooseOutputType();
     HRESULT drain(std::vector<float>& out);
 

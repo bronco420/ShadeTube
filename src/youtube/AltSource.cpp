@@ -9,7 +9,7 @@
 
 #include <nlohmann/json.hpp>
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #include <windows.h>
 #include <winhttp.h>
 #else
@@ -25,7 +25,7 @@
 #include <functional>
 #include <memory>
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #pragma comment(lib, "winhttp.lib")
 #endif
 
@@ -103,7 +103,7 @@ struct Response {
     bool ok() const { return status >= 200 && status < 300; }
 };
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 class Handle {
 public:
     explicit Handle(HINTERNET h) : h_(h) {}

@@ -2,6 +2,7 @@
 
 #include <quickjs.h>
 
+#include <exception>
 #include <functional>
 #include <stdexcept>
 #include <utility>
@@ -20,22 +21,27 @@ namespace {
 constexpr size_t kThreadStack = size_t{8} << 20;
 constexpr size_t kJsStack = size_t{6} << 20;   // QuickJS's own check, inside the thread's 8 MB
 
+#ifdef _WIN32
+// _beginthreadex() takes a __stdcall entry point, which a lambda is not on i686 (it is __cdecl there): a plain function.
+unsigned __stdcall runOnBigStackEntry(void* p) {
+    (*static_cast<const std::function<void()>*>(p))();
+    return 0;
+}
+#endif
+
 // Runs `fn` on a new thread with an 8 MB stack and waits for it.
 void runOnBigStack(const std::function<void()>& fn) {
-    struct Job {
-        const std::function<void()>* fn;
-    } job{&fn};
 #ifdef _WIN32
-    auto entry = [](void* p) -> unsigned {
-        (*static_cast<Job*>(p)->fn)();
-        return 0;
-    };
-    const uintptr_t h = _beginthreadex(nullptr, static_cast<unsigned>(kThreadStack), entry, &job,
-                                       STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+    const uintptr_t h = _beginthreadex(nullptr, static_cast<unsigned>(kThreadStack), &runOnBigStackEntry,
+                                       const_cast<std::function<void()>*>(&fn), STACK_SIZE_PARAM_IS_A_RESERVATION,
+                                       nullptr);
     if (!h) throw std::runtime_error("QuickJS: could not start its thread");
     WaitForSingleObject(reinterpret_cast<HANDLE>(h), INFINITE);
     CloseHandle(reinterpret_cast<HANDLE>(h));
 #else
+    struct Job {
+        const std::function<void()>* fn;
+    } job{&fn};
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, kThreadStack);

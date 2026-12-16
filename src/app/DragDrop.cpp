@@ -4,6 +4,7 @@
 #include "app/LocalLibrary.h"
 #include "app/PlaylistTransfer.h"
 #include "app/Shell.h"
+#include "core/CallbackConv.h"
 #include "core/I18n.h"
 #include "core/Log.h"
 #include "core/Settings.h"
@@ -15,7 +16,9 @@
 #ifdef _WIN32
 #include <ole2.h>
 #include <shellapi.h>
-#include <wrl/implements.h>
+#ifndef ST_XP
+#include <wrl/implements.h>   // MinGW ships no WRL, so the XP build hand-rolls the IUnknown below
+#endif
 #endif
 
 #include <algorithm>
@@ -233,7 +236,7 @@ void playDropped(std::vector<std::wstring> files, int queueIndex) {
     ++g_reads;
     // A big folder takes a while to read: say so when it isn't done within a second.
     if (folders)
-        SetTimer(nullptr, 0, 1000, [](HWND, UINT, UINT_PTR id, DWORD) {
+        SetTimer(nullptr, 0, 1000, [](HWND, UINT, UINT_PTR id, DWORD) ST_CALLBACK {
             KillTimer(nullptr, id);
             if (g_reads > 0) toast(tr(L"Bırakılan klasörler taranıyor…"));
         });
@@ -294,8 +297,41 @@ std::vector<std::wstring> filesOf(IDataObject* data) {
     return out;
 }
 
-class ExplorerDrop : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
-                                                         IDropTarget> {
+#ifdef ST_XP
+// The one thing the OLE drag loop needs from the target is IUnknown, and that is four lines; WRL's RuntimeClass
+// (a helper header, not an OS API) is not in MinGW, so the XP build counts its own references.
+template <class I>
+class RefCountedCom : public I {
+public:
+    ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(InterlockedIncrement(&refs_)); }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const LONG n = InterlockedDecrement(&refs_);
+        if (n == 0) delete this;
+        return static_cast<ULONG>(n);
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (riid == IID_IUnknown || riid == IID_IDropTarget) {
+            *out = static_cast<IDropTarget*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+
+protected:
+    virtual ~RefCountedCom() = default;
+
+private:
+    LONG refs_ = 1;
+};
+#define ST_DROP_BASE RefCountedCom<IDropTarget>
+#else
+#define ST_DROP_BASE Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IDropTarget>
+#endif
+
+class ExplorerDrop : public ST_DROP_BASE {
 public:
     explicit ExplorerDrop(HWND hwnd) : hwnd_(hwnd) {}
 
@@ -488,7 +524,7 @@ void scheduleDemo() {
     dropIt = wcsstr(spec, L"drop") != nullptr;
     static bool openQueue = false;
     openQueue = wcsstr(spec, L"queue") != nullptr;
-    SetTimer(nullptr, 0, 2500, [](HWND, UINT, UINT_PTR id, DWORD) {
+    SetTimer(nullptr, 0, 2500, [](HWND, UINT, UINT_PTR id, DWORD) ST_CALLBACK {
         KillTimer(nullptr, id);
         DragPayload payload;
         wchar_t files[4096] = {};
@@ -514,7 +550,7 @@ void scheduleDemo() {
         g_drag.demo = true;
         updateDrag(at);
         if (!dropIt) return;
-        SetTimer(nullptr, 0, 1000, [](HWND, UINT, UINT_PTR id2, DWORD) {
+        SetTimer(nullptr, 0, 1000, [](HWND, UINT, UINT_PTR id2, DWORD) ST_CALLBACK {
             KillTimer(nullptr, id2);
             ST_LOG_INFO("dragdrop", "drag demo: drop");
             dragdrop::finish(at);
@@ -555,7 +591,7 @@ void schedulePlayDemo() {
         const size_t eq = s.find(L'=', at);
         Step step{s.substr(0, at), eq == std::wstring::npos ? std::wstring() : s.substr(eq + 1)};
         const UINT ms = static_cast<UINT>(std::max(1, _wtoi(s.c_str() + at + 1)));
-        const UINT_PTR id = SetTimer(nullptr, 0, ms, [](HWND, UINT, UINT_PTR timer, DWORD) {
+        const UINT_PTR id = SetTimer(nullptr, 0, ms, [](HWND, UINT, UINT_PTR timer, DWORD) ST_CALLBACK {
             KillTimer(nullptr, timer);
             const auto it = steps.find(timer);
             if (it == steps.end()) return;
@@ -610,11 +646,22 @@ void initDragDrop() {
         ST_LOG_WARN("dragdrop", "OleInitialize failed: dropping files from Explorer is off");
         return;
     }
+#ifdef ST_XP
+    auto* target = new ExplorerDrop(hwnd);
+    const HRESULT registered = RegisterDragDrop(hwnd, target);
+    target->Release();   // whichever reference we hold here is ours; RegisterDragDrop keeps its own
+    if (FAILED(registered)) {
+        ST_LOG_WARN("dragdrop", "RegisterDragDrop failed (0x{:08X}): dropping files from Explorer is off",
+                    static_cast<unsigned>(registered));
+        return;
+    }
+#else
     const auto target = Microsoft::WRL::Make<ExplorerDrop>(hwnd);
     if (!target || FAILED(RegisterDragDrop(hwnd, target.Get()))) {
         ST_LOG_WARN("dragdrop", "RegisterDragDrop failed: dropping files from Explorer is off");
         return;
     }
+#endif
     // The registration holds the target; it must be revoked before the window goes away.
     auto previous = w->onMessage;
     w->onMessage = [previous, hwnd](UINT msg, WPARAM wp, LPARAM lp) {

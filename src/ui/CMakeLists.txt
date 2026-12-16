@@ -19,7 +19,11 @@ add_library(st_ui STATIC
     Window.cpp Window.h
 )
 target_link_libraries(st_ui PUBLIC st_gfx)
-if(WIN32)
+if(WIN32 AND ST_XP)
+    # Windows XP: a Win32 window whose frames are cairo images (Window_xp.cpp), the clipboard, the common dialogs
+    # (FileDialog_xp.cpp: IFileOpenDialog is Vista+). Native menus are the pages' own Win32 code (TrackPopupMenu).
+    target_sources(st_ui PRIVATE Clipboard_win.cpp Window_xp.cpp FileDialog_xp.cpp)
+elseif(WIN32)
     # Win32 + Direct2D window, the clipboard.
     target_sources(st_ui PRIVATE Clipboard_win.cpp Window_win.cpp)
 elseif(ST_ANDROID)

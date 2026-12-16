@@ -130,10 +130,18 @@ void write(Level level, std::string_view tag, std::string_view message) {
     if (level == Level::Debug) return;
 #endif
 #ifdef _WIN32
+#ifdef ST_XP
+    // This toolchain's standard library has no time zone database (libc++ for Windows): the OS's local clock.
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    const std::string line = std::format("{:02}:{:02}:{:02}.{:03} [{}] {:<8} {}\n", now.wHour, now.wMinute,
+                                         now.wSecond, now.wMilliseconds, levelName(level), tag, message);
+#else
     const auto now = std::chrono::current_zone()->to_local(std::chrono::system_clock::now());
     const std::string line = std::format("{:%H:%M:%S} [{}] {:<8} {}\n",
                                          std::chrono::floor<std::chrono::milliseconds>(now), levelName(level), tag,
                                          message);
+#endif
     OutputDebugStringW(toWide(line).c_str());
 #else
     // libstdc++ 13 has no time zone database (current_zone): the C library's local time.

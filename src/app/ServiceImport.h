@@ -1,7 +1,11 @@
 #pragma once
-// Playlists, albums and songs of Deezer, Apple Music and TIDAL, read without an account (docs/DEVELOPMENT.md, "Import
-// from Deezer, Apple Music and TIDAL"). Only the reading: matching the songs to the active catalog is
+// Playlists, albums and songs of Deezer, Apple Music, TIDAL and Spotify, read without an account (docs/DEVELOPMENT.md,
+// "Import from Deezer, Apple Music and TIDAL"). Only the reading: matching the songs to the active catalog is
 // app/CatalogMatch, the dialogs and the local playlist app/PlaylistTransfer.
+//
+//   Spotify      open.spotify.com/embed/<playlist|album|track>/<id>: the page's own __NEXT_DATA__ entity (name, cover,
+//                trackList: title, subtitle = artists, duration ms, uri). No token, no account; the embed carries no
+//                ISRC, so the songs match by title and artist.
 //
 //   Deezer       api.deezer.com, the public API (no key): /playlist/<id> (name, description, cover, count) + its
 //                /tracks pages (index + limit, `next`; ISRC per song), /album/<id> + /album/<id>/tracks, /track/<id>.

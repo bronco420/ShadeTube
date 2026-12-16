@@ -6,7 +6,7 @@
 #include "audio/ProgressiveBuffer.h"
 #include "core/Log.h"
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #include <d2d1_1.h>   // ID2D1Multithread: releaseSlots() lets the Direct2D lock go
 #endif
 
@@ -37,13 +37,13 @@ void VideoDecoder::stop() {
 
 void VideoDecoder::releaseSlots() {
     for (auto& s : slots_) {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
         s.texture.Reset();
 #endif
         s.pixels = {};
     }
     slotBytes_ = 0;
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     device_.Reset();
     d2dLock_.Reset();
 #endif

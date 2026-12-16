@@ -27,10 +27,15 @@
 // Linux (WinShell_linux.cpp): only the platform-neutral part below exists (the commands, the logo accent, currentExe);
 // the taskbar toolbar, jump list and window identity have no counterpart there (the desktop file and the GtkApplication
 // carry the app's identity; `--command` launches go through app/Instance).
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #include <windows.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
+#elif defined(ST_XP)
+// Windows XP has no ITaskbarList3, no jump lists and no AUMID (all Windows 7+): the platform-neutral parts below stay
+// (commands, progress values, the toolbar layout) and the shell parts are inert. The progress flags are our own
+// constants, inside the namespace so that a file which still includes <shobjidl.h> keeps its global TBPFLAG.
+#include <windows.h>
 #endif
 
 #include <array>
@@ -47,6 +52,10 @@ namespace st::app {
 void initWinShell();
 
 namespace winshell {
+
+#ifdef ST_XP
+enum TBPFLAG { TBPF_NOPROGRESS = 0, TBPF_INDETERMINATE = 1, TBPF_NORMAL = 2, TBPF_ERROR = 4, TBPF_PAUSED = 8 };
+#endif
 
 enum class Command : int { None = 0, PlayPause = 1, Next = 2, Previous = 3, Mini = 4 };
 Command parseCommand(std::wstring_view name);         // "play-pause" / "next" / "previous" / "mini"; None otherwise
@@ -190,13 +199,18 @@ public:
     // DPI and theme changes are seen but left to the window (false).
     bool handleMessage(UINT msg, WPARAM wp, LPARAM lp);
     void setState(const State& s);
+#ifdef ST_XP
+    bool added() const { return false; }   // no taskbar thumbnail toolbar before Windows 7
+#else
     bool added() const { return added_; }
+#endif
     // The button's progress (progressFor); unchanged values cost nothing. Re-applied when the button is recreated.
     void setProgress(const Progress& p);
 
     std::function<void(Command)> onCommand;   // a button click, inside the window procedure
 
 private:
+#ifndef ST_XP
     void add();
     void update();
     bool renderIcons(UINT dpi);   // for `dpi` and Windows' theme; false when unchanged
@@ -213,6 +227,11 @@ private:
     bool iconLight_ = false;
     bool added_ = false;
     bool updateFailureLogged_ = false;
+#else
+    HWND hwnd_;
+    State state_{};
+    Progress progress_{};
+#endif
 };
 #endif // _WIN32
 

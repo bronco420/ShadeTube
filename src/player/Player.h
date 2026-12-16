@@ -350,6 +350,10 @@ private:
     void stopAtEnd();
     void checkQueueLow();
     void scheduleErrorAdvance();                        // after a terminal failure: advanceAfterError() in 1.5 s
+    // SetTimer() takes a __stdcall TIMERPROC: a captureless lambda converts on x64 (one calling convention) but not
+    // on i686, where it is __cdecl. These are the two timers' procedures.
+    static void CALLBACK prefetchTimerProc(HWND, UINT, UINT_PTR, DWORD);
+    static void CALLBACK errorTimerProc(HWND, UINT, UINT_PTR, DWORD);
     void advanceAfterError();
     void restoreSessionFile();
     void rebuildOrder(int keepItemIndex);

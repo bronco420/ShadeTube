@@ -53,7 +53,7 @@ Mode mode();
 bool named();               // HTTP or SOCKS5 now
 uint64_t generation();      // changes with every configure() that changes anything
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 // WinHTTP. A session's proxy is fixed when it is opened (WinHTTP refuses WINHTTP_OPTION_PROXY on sessions and requests
 // of the automatic kind), so each kind gets its own session: Automatic for Sistem (Windows' setting; the default proxy
 // before Windows 8.1), None for Kapalı, Bridge for HTTP / SOCKS5 (the bridge as a named proxy; an unreachable name if
@@ -113,8 +113,13 @@ void reportCurl(void* curl, int code);
 // SOCKS5; directly for a local target with "Yerel adresleri atla"), or directly. Blocking, at most `timeoutMs`;
 // `cancel` (may be null) aborts it when it becomes true. Returns a connected socket fd in blocking mode (the caller
 // closes it), or -1 with `error` set.
+#ifdef ST_XP
+uintptr_t openConnection(const std::string& host, uint16_t port, int timeoutMs, const std::atomic<bool>* cancel,
+                         std::string& error);
+#else
 int openConnection(const std::string& host, uint16_t port, int timeoutMs, const std::atomic<bool>* cancel,
                    std::string& error);
+#endif
 
 // Arguments a browser engine would need: none on Linux (WebKitGTK takes a WebKitNetworkProxySettings; see
 // proxyUrl()). The proxy as one URL for such APIs: "" = the system's, "direct" = none, else

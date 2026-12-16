@@ -5,7 +5,11 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#if defined(ST_XP)
+#include <openssl/evp.h>   // Windows XP: no bcrypt.dll (Vista+); SHA-256 from OpenSSL libcrypto
+#else
 #include <bcrypt.h>
+#endif
 #else
 #include <glib.h>
 #include <openssl/evp.h>
@@ -320,6 +324,32 @@ private:
 
 class Sha256 {
 public:
+#if defined(ST_XP)
+    Sha256() : ctx_(EVP_MD_CTX_new()) {
+        if (!ctx_ || EVP_DigestInit_ex(ctx_, EVP_sha256(), nullptr) != 1) fail(Status::IoError, "SHA-256 unavailable");
+    }
+    ~Sha256() { EVP_MD_CTX_free(ctx_); }
+    Sha256(const Sha256&) = delete;
+    Sha256& operator=(const Sha256&) = delete;
+    void add(const uint8_t* p, size_t n) {
+        if (n > 0) EVP_DigestUpdate(ctx_, p, n);
+    }
+    std::string hex() {
+        uint8_t d[32]{};
+        unsigned int len = 0;
+        EVP_DigestFinal_ex(ctx_, d, &len);
+        static const char* digits = "0123456789abcdef";
+        std::string s;
+        for (uint8_t b : d) {
+            s += digits[b >> 4];
+            s += digits[b & 15];
+        }
+        return s;
+    }
+
+private:
+    EVP_MD_CTX* ctx_ = nullptr;
+#else
     Sha256() {
         if (BCryptOpenAlgorithmProvider(&alg_, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0 ||
             BCryptCreateHash(alg_, &hash_, nullptr, 0, nullptr, 0, 0) != 0)
@@ -349,6 +379,7 @@ public:
 private:
     BCRYPT_ALG_HANDLE alg_ = nullptr;
     BCRYPT_HASH_HANDLE hash_ = nullptr;
+#endif
 };
 #else
 // Linux: last write times in FILETIME ticks too (100 ns since 1601), what WriteResult::mtime promises.

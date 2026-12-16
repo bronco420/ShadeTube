@@ -12,7 +12,18 @@ add_library(st_video STATIC
     Soundtrack.cpp Soundtrack.h         # an audio stream decoded whole to 12 kHz mono (the official video's alignment)
     AudioAlign.cpp AudioAlign.h         # song <-> music video soundtrack alignment, the time map (pure)
 )
-if(WIN32)
+if(WIN32 AND ST_XP)
+    # Windows XP: no Media Foundation and no D3D11 / Direct2D. The picture is decoded by FFmpeg into BGRA in memory and
+    # handed to the window as pixels, exactly as on Linux (VideoDecoder_linux.cpp / VideoPlayer_linux.cpp).
+    pkg_check_modules(ST_SWSCALE REQUIRED IMPORTED_TARGET libswscale)
+    target_sources(st_video PRIVATE
+        VideoDecoder_linux.cpp
+        VideoPlayer_linux.cpp
+    )
+    target_link_libraries(st_video
+        PUBLIC st_core
+        PRIVATE st_audio PkgConfig::ST_FFMPEG PkgConfig::ST_SWSCALE Threads::Threads)
+elseif(WIN32)
     target_sources(st_video PRIVATE
         VideoDecoder_win.cpp            # download -> MF Source Reader (DXVA) -> NV12 slots, own thread
         VideoPlayer_win.cpp             # GPU NV12 -> BGRA -> ID2D1Bitmap1

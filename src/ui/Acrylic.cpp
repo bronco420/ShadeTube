@@ -10,7 +10,7 @@
 #include <cmath>
 #include <vector>
 
-#ifndef _WIN32
+#ifndef ST_GFX_D2D
 #include "gfx/Blur.h"
 #include "gfx/ImageDecode.h"
 #include "ui/Platform.h"
@@ -50,7 +50,7 @@ int g_captures = 0;
 size_t g_bytes = 0;
 bool g_failedLogged = false;
 
-#ifdef _WIN32
+#ifdef ST_GFX_D2D
 void failed(const char* what, HRESULT hr) {
     if (g_failedLogged) return;
     g_failedLogged = true;
@@ -65,7 +65,7 @@ void failed(const char* what) {
 #endif
 
 // The noise tile, shared by every material that has a capture; it goes with the last of them (and on device release).
-#ifdef _WIN32
+#ifdef ST_GFX_D2D
 struct Noise {
     ComPtr<ID2D1Bitmap1> tile;
     ComPtr<ID2D1BitmapBrush1> brush;
@@ -214,7 +214,7 @@ bool contains(const Rect& outer, const Rect& inner) {
            inner.bottom() <= outer.bottom() + e;
 }
 
-#ifdef _WIN32
+#ifdef ST_GFX_D2D
 void fillRounded(ID2D1DeviceContext5* dc, const Rect& r, float radius, ID2D1Brush* brush) {
     if (radius <= 0.01f) dc->FillRectangle(r.d2d(), brush);
     else dc->FillRoundedRectangle(D2D1::RoundedRect(r.d2d(), radius, radius), brush);
@@ -277,7 +277,12 @@ bool acrylicAllowed() {
     const double now = frame::realNow();
     if (now - checkedAt < 1000) return allowed;
     checkedAt = now;
-#ifndef _WIN32
+#ifdef ST_XP
+    // Windows XP has no DWM composition: a translucent overlay would show the window's own unfiltered pixels through
+    // a blur that was never run. The opaque surface is the material there.
+    allowed = false;
+    return allowed;
+#elif !defined(_WIN32)
     allowed = sys::transparencyEffects() && !sys::highContrast();
     return allowed;
 #else
@@ -342,7 +347,7 @@ int Acrylic::captureCount() { return g_captures; }
 size_t Acrylic::liveBytes() { return g_bytes; }
 
 void Acrylic::release() {
-#ifdef _WIN32
+#ifdef ST_GFX_D2D
     if (!bitmap_ && !brush_) return;
     brush_.Reset();
 #else
@@ -385,7 +390,7 @@ void Acrylic::capture(Canvas& c, Window& w, const Rect& area, Color surface) {
     }
     const float s = c.scale();
     if (!needsCapture(w, area, surface, s)) return;
-#ifndef _WIN32
+#ifndef ST_GFX_D2D
     captureCairo(c, w, area, surface);
 }
 
@@ -580,7 +585,7 @@ void Acrylic::captureCairo(Canvas& c, Window& w, const Rect& area, Color surface
 
 void Acrylic::paint(Canvas& c, const Rect& r, float radius, Color surface) const {
     if (r.empty()) return;
-#ifndef _WIN32
+#ifndef ST_GFX_D2D
     if (!bitmap_) {
         c.fillRounded(r, radius, surface);
         return;

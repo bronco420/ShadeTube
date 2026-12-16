@@ -98,10 +98,14 @@ LONG WINAPI unhandledFilter(EXCEPTION_POINTERS* ep) {
 
 // Fatal CRT errors have no exception record: raise one of our codes so the dump shows where it happened.
 void fatal(DWORD code) {
+#ifdef ST_XP
+    requestDump(nullptr);
+#else
     __try {
         RaiseException(code, EXCEPTION_NONCONTINUABLE, 0, nullptr);
     } __except (requestDump(GetExceptionInformation()), EXCEPTION_EXECUTE_HANDLER) {
     }
+#endif
     TerminateProcess(GetCurrentProcess(), code);
 }
 
@@ -147,7 +151,12 @@ int dumpCount() { return static_cast<int>(dumps().size()); }
 void install() {
     const std::wstring dir = dumpDir().wstring();
     if (dir.size() >= MAX_PATH) return;
+#ifdef ST_XP
+    wcsncpy(g.dir, dir.c_str(), MAX_PATH - 1);
+    g.dir[MAX_PATH - 1] = L'\0';
+#else
     wcsncpy_s(g.dir, dir.c_str(), _TRUNCATE);
+#endif
     pruneOldDumps();
     g.request = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     g.done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -155,14 +164,18 @@ void install() {
     HANDLE thread = CreateThread(nullptr, 256 * 1024, dumpThread, nullptr, 0, nullptr);
     if (!thread) return;
     CloseHandle(thread);
+#ifndef ST_XP
     // Room for the filter on the main (UI) thread after a stack overflow.
     ULONG guarantee = 64 * 1024;
     SetThreadStackGuarantee(&guarantee);
+#endif
     SetUnhandledExceptionFilter(unhandledFilter);
     std::set_terminate(onTerminate);
+#ifndef ST_XP
     _set_purecall_handler(onPureCall);
     _set_invalid_parameter_handler(onInvalidParameter);
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);   // abort() -> SIGABRT -> our dump, no WER dialog
+#endif
     std::signal(SIGABRT, onAbort);
 }
 

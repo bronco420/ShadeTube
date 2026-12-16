@@ -34,10 +34,13 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
-#else
+#endif
+#if !defined(_WIN32) || defined(ST_XP)
 #include "app/WinCompat_linux.h"
 #include "ui/FileDialog.h"
 
+#endif
+#ifndef _WIN32
 #include <glib.h>   // g_get_user_special_dir
 #endif
 
@@ -914,14 +917,16 @@ void exportDefinition(const std::string& id) {
         const List* l = find(id);
         if (!l) return;
         const Definition def = l->def;
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
         ui::filedialog::Options o;
         o.title = tr(L"Kuralları dışa aktar");
         o.acceptLabel = tr(L"Dışa aktar");
         o.fileName = safeFileName(toWide(def.name));
         o.filters = {{tr(L"ShadeTube kurallı liste (JSON)"), {L"*.json"}}};
         o.defaultExtension = L"json";
+        #ifndef _WIN32
         if (const char* docs = g_get_user_special_dir(G_USER_DIRECTORY_DOCUMENTS)) o.folder = docs;
+        #endif
         const std::filesystem::path file = ui::filedialog::save(ctx().window, o);
         if (file.empty()) return;
 #else
@@ -978,7 +983,7 @@ Definition starter() {
 
 void importDefinition() {
     Dispatcher::post([] {
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
         ui::filedialog::Options o;
         o.title = tr(L"Kurallı liste dosyası seç");
         o.filters = {{tr(L"ShadeTube kurallı liste (JSON)"), {L"*.json"}}, {tr(L"Tüm dosyalar"), {L"*"}}};

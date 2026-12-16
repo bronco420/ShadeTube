@@ -7,6 +7,13 @@ namespace st::paths {
 
 namespace fs = std::filesystem;
 
+#ifdef ST_XP
+static fs::path localAppDataFolder() {
+    wchar_t raw[MAX_PATH]{};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE, nullptr, 0, raw))) return raw;
+    return {};
+}
+#else
 static fs::path knownFolder(REFKNOWNFOLDERID id) {
     PWSTR raw = nullptr;
     fs::path result;
@@ -14,6 +21,7 @@ static fs::path knownFolder(REFKNOWNFOLDERID id) {
     CoTaskMemFree(raw);
     return result;
 }
+#endif
 
 static fs::path ensure(fs::path p) {
     std::error_code ec;
@@ -28,7 +36,11 @@ const fs::path& appData() {
         wchar_t buf[MAX_PATH];
         const DWORD n = GetEnvironmentVariableW(L"SHADETUBE_DATA_DIR", buf, MAX_PATH);
         if (n > 0 && n < MAX_PATH) return ensure(fs::path(buf));
+#ifdef ST_XP
+        return ensure(localAppDataFolder() / L"ShadeTube");
+#else
         return ensure(knownFolder(FOLDERID_LocalAppData) / L"ShadeTube");
+#endif
     }();
     return dir;
 }

@@ -197,6 +197,19 @@ std::string Song::artistLine() const {
 }
 
 std::optional<Ref> ref(const links::Link& link) {
+    if (link.service == Service::Spotify) {
+        Ref r;
+        r.service = Service::Spotify;
+        r.id = link.id;
+        switch (link.kind) {
+        case links::Kind::SpotifyPlaylist: r.kind = Kind::Playlist; break;
+        case links::Kind::SpotifyAlbum: r.kind = Kind::Album; break;
+        case links::Kind::SpotifyTrack: r.kind = Kind::Track; break;
+        default: return std::nullopt;
+        }
+        if (r.id.empty()) return std::nullopt;
+        return r;
+    }
     if (link.service != Service::Deezer && link.service != Service::AppleMusic && link.service != Service::Tidal) return std::nullopt;
     Ref r;
     r.service = link.service;
@@ -213,6 +226,7 @@ std::optional<Ref> ref(const links::Link& link) {
 
 std::wstring serviceName(Service s) {
     switch (s) {
+    case Service::Spotify: return L"Spotify";
     case Service::Deezer: return L"Deezer";
     case Service::AppleMusic: return L"Apple Music";
     case Service::Tidal: return L"TIDAL";
@@ -1084,6 +1098,130 @@ List readTidal(const Ref& ref, const Net& net, const Progress& progress) {
     return l;
 }
 
+// ---- Spotify (the public embed page; no account, no token) ------------------------------------------------------------
+
+std::string spotifyText(std::string s) {
+    // Spotify's UI text uses no-break spaces (U+00A0) around artist separators.
+    for (size_t p; (p = s.find("\xC2\xA0")) != std::string::npos;) s.replace(p, 2, " ");
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    return s;
+}
+
+std::string spotifyCover(const json& ent) {
+    std::string best;
+    int bestH = -1;
+    for (const auto& im : arr(at(ent, "visualIdentity"), "image")) {
+        const std::string u = str(im, "url");
+        const int h = static_cast<int>(num(im, "maxHeight"));
+        if (!u.empty() && h > bestH) {
+            bestH = h;
+            best = u;
+        }
+    }
+    if (!best.empty()) return best;
+    for (const auto& src : arr(at(ent, "coverArt"), "sources")) {
+        const std::string u = str(src, "url");
+        if (!u.empty()) return u;
+    }
+    return {};
+}
+
+std::vector<std::string> spotifyArtists(std::string line) {
+    line = spotifyText(std::move(line));
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (start <= line.size()) {
+        size_t comma = line.find(", ", start);
+        std::string a = line.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        while (!a.empty() && a.front() == ' ') a.erase(a.begin());
+        while (!a.empty() && a.back() == ' ') a.pop_back();
+        if (!a.empty()) out.push_back(std::move(a));
+        if (comma == std::string::npos) break;
+        start = comma + 2;
+    }
+    return out;
+}
+
+bool spotifyParseEmbed(std::string_view html, const Ref& ref, List& into) {
+    const size_t marker = html.find("__NEXT_DATA__");
+    if (marker == std::string_view::npos) return false;
+    const size_t open = html.find('>', marker);
+    if (open == std::string_view::npos) return false;
+    const size_t end = html.find("</script>", open + 1);
+    if (end == std::string_view::npos) return false;
+    const json doc = parseJson(html.substr(open + 1, end - open - 1));
+    const json& ent = at(at(at(at(at(doc, "props"), "pageProps"), "state"), "data"), "entity");
+    if (!ent.is_object()) return false;
+    const std::string type = str(ent, "type");
+    const std::string want = ref.kind == Kind::Playlist ? "playlist" : ref.kind == Kind::Album ? "album" : "track";
+    if (!type.empty() && type != want && !(want == "track" && type == "episode")) return false;
+
+    into.service = Service::Spotify;
+    into.kind = ref.kind;
+    into.id = ref.id;
+    into.title = spotifyText(str(ent, "title"));
+    if (into.title.empty()) into.title = spotifyText(str(ent, "name"));
+    into.coverUrl = spotifyCover(ent);
+    if (into.title.empty()) return false;
+
+    if (ref.kind == Kind::Track) {
+        Song s;
+        s.title = into.title;
+        for (const auto& a : arr(ent, "artists")) {
+            const std::string name = spotifyText(str(a, "name"));
+            if (!name.empty()) s.artists.push_back(name);
+        }
+        s.durationMs = static_cast<int>(num(ent, "duration"));
+        s.serviceId = str(ent, "uri");
+        if (s.serviceId.empty()) s.serviceId = "spotify:track:" + ref.id;
+        s.trackNumber = 1;
+        s.coverUrl = into.coverUrl;
+        into.owner = s.artistLine();
+        into.expected = 1;
+        into.songs.push_back(std::move(s));
+        return true;
+    }
+
+    into.owner = spotifyText(str(ent, "subtitle"));
+    const json& list = arr(ent, "trackList");
+    into.expected = static_cast<int>(list.size());
+    int number = 0;
+    for (const auto& row : list) {
+        const std::string kind = str(row, "entityType");
+        std::string title = spotifyText(str(row, "title"));
+        const std::string uri = str(row, "uri");
+        if (title.empty() || (!kind.empty() && kind != "track") || (uri.rfind("spotify:track:", 0) != 0 && !uri.empty())) {
+            ++into.skipped;
+            continue;
+        }
+        Song s;
+        s.title = std::move(title);
+        s.artists = spotifyArtists(str(row, "subtitle"));
+        if (s.artists.empty() && ref.kind == Kind::Album && !into.owner.empty()) s.artists.push_back(into.owner);
+        s.album = ref.kind == Kind::Album ? into.title : std::string{};
+        s.durationMs = static_cast<int>(num(row, "duration"));
+        s.serviceId = uri;
+        s.trackNumber = ++number;
+        s.coverUrl = into.coverUrl;
+        into.songs.push_back(std::move(s));
+    }
+    if (ref.kind == Kind::Album)
+        for (auto& s : into.songs)
+            if (s.album.empty()) s.album = into.title;
+    return true;
+}
+
+List readSpotify(const Ref& ref, const Net& net, const Progress& progress) {
+    const char* type = ref.kind == Kind::Playlist ? "playlist" : ref.kind == Kind::Album ? "album" : "track";
+    const std::string url = std::string("https://open.spotify.com/embed/") + type + "/" + ref.id;
+    const HttpResponse r = net.get(url, {{"Accept", "text/html,application/xhtml+xml"}, {"Accept-Language", "en-US,en;q=0.9"}});
+    if (!r.isSuccessStatusCode()) failStatus(r, "Spotify");
+    List l;
+    if (!spotifyParseEmbed(r.body, ref, l)) throw Error(Error::Format, "Spotify: the page carries no embed data");
+    if (progress) progress(static_cast<int>(l.songs.size()), l.expected);
+    return l;
+}
+
 } // namespace
 
 // ---- Entry ------------------------------------------------------------------------------------------------------------
@@ -1110,7 +1248,8 @@ List read(const Ref& ref, const Fetch& fetch, const Progress& progress, const CT
     case Service::Deezer: l = readDeezer(ref, net, progress); break;
     case Service::AppleMusic: l = readApple(ref, net, progress); break;
     case Service::Tidal: l = readTidal(ref, net, progress); break;
-    default: throw Error(Error::Format, "not a Deezer / Apple Music / TIDAL link");
+    case Service::Spotify: l = readSpotify(ref, net, progress); break;
+    default: throw Error(Error::Format, "not a Deezer / Apple Music / TIDAL / Spotify link");
     }
     l.service = ref.service;
     ST_LOG_INFO(kTag, "{} {} {}: {} song(s), {} skipped, expected {}{} in {} ms", toUtf8(serviceName(ref.service)),

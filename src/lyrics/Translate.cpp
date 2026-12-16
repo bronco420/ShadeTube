@@ -6,11 +6,10 @@
 #include "core/Utf.h"
 
 #include <nlohmann/json.hpp>
-#ifndef _WIN32
-#include <glib.h>
-#endif
 #ifdef _WIN32
 #include <windows.h>
+#endif
+#if defined(_WIN32) && !defined(ST_XP)
 #include <elscore.h>
 #include <elssrvc.h>
 #endif
@@ -139,7 +138,7 @@ std::string googleRequest(const std::string& text, const std::string& target, co
     return r.body;
 }
 
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
 // Latin-script languages the app translates, told apart by their most frequent short words (lyrics are full of them).
 // Words shared by several languages count for each.
 struct Stopwords {
@@ -168,6 +167,43 @@ constexpr Stopwords kStopwords[] = {
     {"pl", "nie i w się na to że z jest ja ty mnie cię mi ci do jak co tak ale już o po mój moja tylko czy"},
 };
 
+static bool letterLike(wchar_t c) {
+    return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= 0xC0 && c <= 0x24F && c != 0xD7 && c != 0xF7) ||
+           (c >= 0x300 && c <= 0x36F) || (c >= 0x370 && c <= 0x52F) || (c >= 0x590 && c <= 0x6FF) ||
+           (c >= 0x900 && c <= 0x97F) || (c >= 0xE00 && c <= 0xE7F) || (c >= 0x3040 && c <= 0x30FF) ||
+           (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7A3);
+}
+
+static wchar_t lowerChar(wchar_t c) {
+    if (c >= L'A' && c <= L'Z') return static_cast<wchar_t>(c + 0x20);
+    if (c >= 0xC0 && c <= 0xDE && c != 0xD7) return static_cast<wchar_t>(c + 0x20);
+    if (c >= 0x100 && c <= 0x137) return (c & 1) ? c : static_cast<wchar_t>(c + 1);
+    if (c >= 0x139 && c <= 0x148) return (c & 1) ? static_cast<wchar_t>(c + 1) : c;
+    if (c >= 0x14A && c <= 0x177) return (c & 1) ? c : static_cast<wchar_t>(c + 1);
+    if (c == 0x178) return 0xFF;
+    if (c >= 0x179 && c <= 0x17E) return (c & 1) ? static_cast<wchar_t>(c + 1) : c;
+    if (c == 0x130) return L'i';
+    return c;
+}
+
+static void appendUtf8(std::string& out, uint32_t cp) {
+    if (cp < 0x80) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
 // The Latin-script language with clearly the most of its short words in `text` ("" when none stands out).
 std::string latinByWords(const std::wstring& text) {
     std::vector<std::string> words;
@@ -177,21 +213,15 @@ std::string latinByWords(const std::wstring& text) {
         word.clear();
     };
     for (const wchar_t c : text) {
-        if (g_unichar_isalpha(static_cast<gunichar>(c)) || g_unichar_ismark(static_cast<gunichar>(c))) {
-            char buf[8];
-            const int n = g_unichar_to_utf8(g_unichar_tolower(static_cast<gunichar>(c)), buf);
-            word.append(buf, static_cast<size_t>(n));
+        if (letterLike(c)) {
+            if (c >= 0x300 && c <= 0x36F) continue;   // combining mark: skip (approximate NFC)
+            if (c >= 0xD800 && c <= 0xDBFF) continue;  // surrogate pairs: not in the stopwords anyway
+            appendUtf8(word, static_cast<uint32_t>(lowerChar(c)));
         } else {
             flush();
         }
     }
     flush();
-    for (auto& w : words) {   // "é" typed as e + U+0301 is the same word
-        if (gchar* n = g_utf8_normalize(w.c_str(), -1, G_NORMALIZE_NFC)) {
-            w = n;
-            g_free(n);
-        }
-    }
     std::string best, second;
     size_t bestHits = 0, secondHits = 0;
     for (const auto& [lang, list] : kStopwords) {
@@ -255,7 +285,7 @@ std::string elsDetect(const std::wstring& text) {
     if (most(latin)) return latinByWords(text);
     return {};
 }
-#else
+#elif defined(_WIN32)
 // Windows' Extended Linguistic Services language detection (offline). Its first answer is the most likely language.
 std::string elsDetect(const std::wstring& text) {
     if (text.empty()) return {};

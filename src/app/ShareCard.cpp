@@ -2,6 +2,7 @@
 
 #include "app/AppContext.h"
 #include "app/SystemOpen.h"
+#include "core/CallbackConv.h"
 #include "core/Dispatcher.h"
 #include "core/I18n.h"
 #include "core/Log.h"
@@ -14,21 +15,24 @@
 #include "ui/Popups.h"
 #include "ui/Window.h"
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <wincodec.h>
 #include <wrl/client.h>
-#else
+#endif
+#if !defined(_WIN32) || defined(ST_XP)
 #include "ui/Clipboard.h"
 #include "ui/FileDialog.h"
 #include "ui/Platform.h"
 
-#include <glib.h>
 
 #include <filesystem>
 #include <fstream>
+#endif
+#ifndef _WIN32
+#include <glib.h>
 #endif
 
 #include <algorithm>
@@ -62,7 +66,7 @@ std::optional<Palette> computePalette(const std::string& url, gfx::Bitmap* bmp) 
         gfx::Hsl h;
     };
     std::vector<Px> px;
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)   // the D2D readback; XP and Linux use gfx::Offscreen below
     auto& dev = gfx::Device::get();
     auto* dc = dev.resourceContext();
     if (!dc || !bmp) return std::nullopt;
@@ -191,13 +195,15 @@ std::map<UINT_PTR, std::function<void()>>& timers() {
 
 // ---- save dialog --------------------------------------------------------------------------------------------------
 
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
 // The desktop's save dialog (ui/FileDialog), in Pictures. "" = cancelled.
 std::wstring askSavePath(const std::wstring& name) {
     ui::filedialog::Options o;
     o.title = tr(L"Görseli kaydet");
     o.fileName = name + L".png";
+    #ifndef _WIN32
     if (const char* pictures = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES)) o.folder = pictures;
+    #endif
     o.filters = {{tr(L"PNG görseli"), {L"*.png"}}};
     o.defaultExtension = L"png";
     return ui::filedialog::save(ctx().window, o).wstring();
@@ -430,7 +436,7 @@ float drawMark(Canvas& c, CardContext& ctx, Point at, float height, Color text, 
 
 void fillGradient3(Canvas& c, const Rect& r, Point from, Point to, Color a, Color b, Color d, float mid) {
     if (r.empty()) return;
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
     c.fillLinearGradient(r, from, to, {{0.f, a}, {mid, b}, {1.f, d}});
 #else
     auto* dc = c.dc();
@@ -456,7 +462,7 @@ void blurredCover(Canvas& c, CardContext& ctx, const std::string& url, const Rec
     auto& entry = g_blurs[key];
     entry.used = ++g_blurClock;
     if (!entry.bmp || entry.generation != gen) {
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
         gfx::Offscreen bake(static_cast<int>(bw), static_cast<int>(bh), 1.f);
         if (Canvas* off = bake.begin()) {
             off->clear(Color::rgb(0x0F0D0B));
@@ -503,7 +509,7 @@ void blurredCover(Canvas& c, CardContext& ctx, const std::string& url, const Rec
 
 // ---- export ---------------------------------------------------------------------------------------------------------
 
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
 bool render(const Painter& paint, float unitsW, float unitsH, float scale, Pixels& out, int* misses) {
     const int w = static_cast<int>(std::lround(unitsW * scale)), h = static_cast<int>(std::lround(unitsH * scale));
     if (w <= 0 || h <= 0) return false;
@@ -758,7 +764,7 @@ void runAfter(unsigned ms, std::function<void()> fn) {
 }
 #else
 void runAfter(unsigned ms, std::function<void()> fn) {
-    const UINT_PTR id = SetTimer(nullptr, 0, std::max(1u, ms), [](HWND, UINT, UINT_PTR timer, DWORD) {
+    const UINT_PTR id = SetTimer(nullptr, 0, std::max(1u, ms), [](HWND, UINT, UINT_PTR timer, DWORD) ST_CALLBACK {
         KillTimer(nullptr, timer);
         auto& t = timers();
         const auto it = t.find(timer);

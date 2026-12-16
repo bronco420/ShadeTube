@@ -8,7 +8,8 @@
 #ifndef _WIN32
 #include <glib.h>
 #endif
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
+// Windows XP: no C++/WinRT, so no JapanesePhoneticAnalyzer (see systemJapaneseReader below).
 #include <windows.h>
 #include <unknwn.h>
 #include <winrt/base.h>
@@ -354,7 +355,7 @@ std::wstring kanaOnly(std::wstring_view w) {
 // ---- Cyrillic ------------------------------------------------------------------------------------------------------
 
 wchar_t lowerCyr(wchar_t c) {
-#ifdef _WIN32
+#ifdef _WIN32   // CharLowerBuffW (on XP too); GLib elsewhere
     wchar_t buf[2] = {c, 0};
     CharLowerBuffW(buf, 1);
     return buf[0];
@@ -529,7 +530,7 @@ void writeCache(const fs::path& p, const Lyrics& l, const Romanization& r) {
 // ---- Windows' Japanese phonetic analyzer ---------------------------------------------------------------------------
 // Linux has none (kanji readings need Windows' Japanese language data): kana, Hangul and Cyrillic still romanize.
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 std::atomic<int> g_analyzer{-1};   // -1 unknown, 0 gives nothing on this PC, 1 works
 
 // Runs the analyzer on an STA thread of its own (JapanesePhoneticAnalyzer refuses the MTA of the worker threads), one
@@ -634,10 +635,12 @@ private:
 // ---- Public ----------------------------------------------------------------------------------------------------------
 
 std::unique_ptr<JapaneseReader> systemJapaneseReader() {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     if (g_analyzer.load() == 0) return nullptr;
     return std::make_unique<WinRtReader>();
 #else
+    // No WinRT on Windows XP (and no analyzer on Linux): kana alone get a reading, kanji are romanized by their
+    // characters (romanizeJapanese falls back to kanaOnly, and `readings` says there are none).
     return nullptr;
 #endif
 }

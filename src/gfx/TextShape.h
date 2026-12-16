@@ -14,6 +14,7 @@
 // Device objects: a shape is dropped by the idle graphics release and on device loss (built() turns false; the owner
 // builds it again or draws text meanwhile). Layouts with color glyphs (emoji) can't be drawn this way (usable() false).
 // UI thread only.
+#include "gfx/Backend.h"
 #include "gfx/Device.h"
 #include "gfx/Text.h"
 #include "gfx/Types.h"
@@ -31,7 +32,7 @@ class TextShape {
 public:
     TextShape() = default;
 
-#ifdef _WIN32
+#ifdef ST_GFX_D2D
     // Builds the rows of `layout` (its current max width) for drawing at `pxPerDip` device pixels per DIP; `maxZoom`:
     // the largest scale it will be drawn at (finer tessellation). Returns usable().
     bool build(ID2D1DeviceContext5* dc, IDWriteTextLayout* layout, float pxPerDip, float maxZoom = 1.f);
@@ -51,7 +52,7 @@ public:
     static uint64_t rowsBuilt() { return 0; }
 #endif
 
-#ifdef _WIN32
+#ifdef ST_GFX_D2D
 
     struct Row {
         float top = 0, height = 0;   // the row's box in layout coordinates (DIPs)

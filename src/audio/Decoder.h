@@ -19,7 +19,7 @@
 
 #include "audio/Platform.h"
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <wrl/client.h>
@@ -72,7 +72,7 @@ public:
 private:
     std::unique_ptr<XiphDecoder> xiph_;
     int64_t editHns_ = 0;   // a fragmented MP4's freed edit list (audio/Fmp4Index): taken off the times, seek past it
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     HRESULT configureOutput(const RatePolicy& rates);
 
     Microsoft::WRL::ComPtr<IMFMediaSource> source_;

@@ -5,7 +5,12 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#ifndef ST_XP
 #include <bcrypt.h>
+#else
+// Windows XP: bcrypt is Vista+; SHA-256 comes from OpenSSL's EVP (libcrypto is linked for TLS / "Birlikte dinle").
+#include <openssl/evp.h>
+#endif
 #else
 #include <glib.h>   // SHA-256 (GChecksum)
 #endif
@@ -306,6 +311,19 @@ std::string SponsorBlock::sha256Hex(std::string_view data) {
     if (!hexDigest) throw std::runtime_error("SHA-256 (GLib) failed");
     std::string out(hexDigest);   // lower-case hex, like the CNG branch
     g_free(hexDigest);
+    return out;
+#elif defined(ST_XP)
+    unsigned char digest[32] = {};
+    unsigned int n = 0;
+    if (EVP_Digest(data.data(), data.size(), digest, &n, EVP_sha256(), nullptr) != 1 || n != sizeof digest)
+        throw std::runtime_error("SHA-256 (OpenSSL) failed");
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(64);
+    for (unsigned char b : digest) {
+        out.push_back(hex[b >> 4]);
+        out.push_back(hex[b & 15]);
+    }
     return out;
 #else
     BCRYPT_ALG_HANDLE alg = nullptr;

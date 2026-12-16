@@ -5,7 +5,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
-
+#endif
+#if defined(_WIN32) && !defined(ST_XP)
 #include <mfapi.h>
 #endif
 
@@ -281,7 +282,7 @@ namespace {
 // COM + Media Foundation for one call on a worker thread (Windows; FFmpeg needs neither).
 struct MfScope {
     bool ok = false;
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     HRESULT co = E_FAIL;
     MfScope() {
         co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);   // RPC_E_CHANGED_MODE on an STA thread: not ours

@@ -1,4 +1,5 @@
 ﻿add_library(st_gfx STATIC
+    Backend.h
     Bitmap.h
     Canvas.h
     ComPtr.h
@@ -14,7 +15,40 @@
     ThemeSpec.cpp ThemeSpec.h
     Types.cpp Types.h
 )
-if(WIN32)
+if(WIN32 AND ST_XP)
+    # Windows XP: cairo on image surfaces (the Linux drawing model), HarfBuzz + FreeType for text, LunaSVG for icons,
+    # libjpeg-turbo / libpng / libwebp and GDI+ for artwork. None of Direct2D, DirectWrite, WIC or D3D11 exists there.
+    target_sources(st_gfx PRIVATE
+        Bitmap_cairo.cpp
+        Blur.cpp Blur.h
+        Canvas_cairo.cpp
+        Device_linux.cpp
+        Device_xp.cpp
+        Icons_xp.cpp
+        ImageDecode_xp.cpp
+        Text_hb.cpp)
+    target_include_directories(st_gfx PUBLIC
+        "${ST_XP_SYSROOT}/include"
+        "${ST_XP_SYSROOT}/include/cairo"
+        "${ST_XP_SYSROOT}/include/freetype2"
+        "${ST_XP_SYSROOT}/include/harfbuzz"
+        "${ST_XP_SYSROOT}/include/lunasvg"
+        "${ST_XP_SYSROOT}/include/libpng16"
+        "${ST_XP_SYSROOT}/include/webp")
+    target_link_libraries(st_gfx PUBLIC st_core
+        "${ST_XP_SYSROOT}/lib/libcairo.a"
+        "${ST_XP_SYSROOT}/lib/libpixman-1.a"
+        "${ST_XP_SYSROOT}/lib/libharfbuzz.a"
+        "${ST_XP_SYSROOT}/lib/libfreetype.a"
+        "${ST_XP_SYSROOT}/lib/libpng16.a"
+        "${ST_XP_SYSROOT}/lib/libjpeg.a"
+        "${ST_XP_SYSROOT}/lib/libwebp.a"
+        "${ST_XP_SYSROOT}/lib/libsharpyuv.a"
+        "${ST_XP_SYSROOT}/lib/liblunasvg.a"
+        "${ST_XP_SYSROOT}/lib/libplutovg.a"
+        ZLIB::ZLIB
+        gdiplus)
+elseif(WIN32)
     # Direct2D / DirectWrite / WIC backends.
     target_sources(st_gfx PRIVATE
         Bitmap_win.cpp

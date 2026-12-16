@@ -8,19 +8,25 @@
 #include "core/SafeFile.h"
 #include "core/Utf.h"
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <winhttp.h>
 #else
 // Linux: libcurl for radio-browser.info (core/Http prepareCurl: the shared pool and the proxy), POSIX name lookups,
-// GLib's Unicode case.
+// GLib's Unicode case. Windows XP: the same libcurl / Winsock path, without GLib (no dependency there).
 #include <curl/curl.h>
+#ifndef ST_XP
 #include <glib.h>
 #include <libintl.h>
 #include <netdb.h>
 #include <sys/socket.h>
+#else
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#endif
 #endif
 
 #include <algorithm>
@@ -374,11 +380,17 @@ bool isStationId(std::string_view id) { return id.size() > kIdPrefix.size() && i
 
 std::string uuidOf(std::string_view id) { return isStationId(id) ? std::string(id.substr(kIdPrefix.size())) : std::string(); }
 
-#ifndef _WIN32
-// Linux: the country's name from iso-codes (/usr/share/iso-codes/json/iso_3166-1.json: the common name when it has
+#if !defined(_WIN32) || defined(ST_XP)
+// XP: the Windows branch above asks GetGeoInfoEx, which XP answers only for the user's own country; elsewhere the
+// country name comes from iso-codes (/usr/share/iso-codes/json/iso_3166-1.json: the common name when it has
 // one), translated by its gettext catalog into the desktop's language, as Windows' GEO_FRIENDLYNAME is in its display
 // language. "" when iso-codes is not installed (the station's English name then).
 std::string isoCountryName(const std::string& code) {
+#ifdef ST_XP
+    // No iso-codes, no gettext: the station's English name stays (GetGeoInfoEx is Vista+).
+    (void)code;
+    return std::string();
+#else
     static const std::unordered_map<std::string, std::string> names = [] {
         std::unordered_map<std::string, std::string> out;
         std::ifstream in("/usr/share/iso-codes/json/iso_3166-1.json", std::ios::binary);
@@ -401,6 +413,7 @@ std::string isoCountryName(const std::string& code) {
         if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
     const auto it = names.find(key);
     return it == names.end() ? std::string() : std::string(dgettext("iso_3166-1", it->second.c_str()));
+#endif
 }
 #endif
 
@@ -411,10 +424,10 @@ std::wstring countryName(const std::string& code, const std::string& fallback) {
         std::lock_guard lock(mu);
         if (auto it = cache.find(code); it != cache.end()) return it->second;
         std::wstring name;
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
         wchar_t buf[128];
         if (GetGeoInfoEx(const_cast<wchar_t*>(toWide(code).c_str()), GEO_FRIENDLYNAME, buf, 128) > 0) name = buf;
-#else
+#elif !defined(_WIN32)
         name = toWide(isoCountryName(code));
 #endif
         if (!name.empty()) {
@@ -429,8 +442,10 @@ std::wstring genreLabel(std::string_view tag) {
     if (const wchar_t* label = knownGenre(tag)) return label;
     std::wstring w = toWide(tag);
     // Tags are mostly English / Spanish: capitalized without the Turkish casing rules ("information" -> "Information").
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     if (!w.empty()) LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, w.data(), 1, w.data(), 1, nullptr, nullptr, 0);
+#elif defined(ST_XP)
+    if (!w.empty()) CharUpperBuffW(w.data(), 1);   // XP has no LCMapStringEx; the current locale is enough here
 #else
     if (!w.empty()) w[0] = static_cast<wchar_t>(g_unichar_toupper(static_cast<gunichar>(w[0])));
 #endif
@@ -514,7 +529,7 @@ bool validBody(std::string_view body, bool list) {
     return json::accept(body);
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 class Handle {
 public:
     explicit Handle(HINTERNET h) : h_(h) {}

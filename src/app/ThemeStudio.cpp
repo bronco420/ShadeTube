@@ -24,10 +24,13 @@
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
-#else
+#endif
+#if !defined(_WIN32) || defined(ST_XP)
 #include "app/WinCompat_linux.h"
 #include "ui/FileDialog.h"
 
+#endif
+#ifndef _WIN32
 #include <glib.h>   // g_get_user_special_dir
 #endif
 
@@ -442,7 +445,7 @@ void importFile(const std::wstring& path) {
 
 void importTheme() {
     Dispatcher::post([] {
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
         ui::filedialog::Options o;
         o.title = tr(L"Tema dosyası seç");
         o.filters = {{tr(L"ShadeTube teması (JSON)"), {L"*.json"}}, {tr(L"Tüm dosyalar"), {L"*"}}};
@@ -476,14 +479,16 @@ void exportTheme(const std::string& id) {
         if (!t) return;
         gfx::ThemeSpec copy = *t;
         copy.name = toUtf8(displayName(*t));   // built-ins carry their translated name out
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
         ui::filedialog::Options o;
         o.title = tr(L"Temayı dışa aktar");
         o.acceptLabel = tr(L"Dışa aktar");
         o.fileName = safeFileName(toWide(copy.name));
         o.filters = {{tr(L"ShadeTube teması (JSON)"), {L"*.json"}}};
         o.defaultExtension = L"json";
+        #ifndef _WIN32
         if (const char* docs = g_get_user_special_dir(G_USER_DIRECTORY_DOCUMENTS)) o.folder = docs;
+        #endif
         const std::filesystem::path file = ui::filedialog::save(ctx().window, o);
         if (file.empty()) return;
 #else

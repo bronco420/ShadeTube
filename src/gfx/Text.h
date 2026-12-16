@@ -12,9 +12,10 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
-#ifndef _WIN32
+#ifdef ST_TEXT_PANGO
 typedef struct _PangoLayout PangoLayout;
 #endif
 
@@ -23,7 +24,7 @@ namespace st::gfx {
 // A laid-out text (its font, width, wrapping and trimming applied). Windows: IDWriteTextLayout4. Measured through the
 // free functions below (metrics, lineMetrics, hitTest*), whose results have DirectWrite's fields and meaning. Text
 // positions are indexes into the std::wstring the layout was made from (UTF-16 units on Windows, code points on Linux).
-#ifdef _WIN32
+#ifdef ST_GFX_D2D
 using TextLayout = IDWriteTextLayout4;
 using TextMetrics = DWRITE_TEXT_METRICS;
 using LineMetrics = DWRITE_LINE_METRICS;
@@ -48,6 +49,7 @@ struct HitTestMetrics {
 // baseline `baseline` below that) and their horizontal places the alignment in the layout box, both computed here so
 // drawing, measuring and hit testing agree. Trimming is DirectWrite's too (Text_pango.cpp): what it shows is laid out
 // as a text of its own (the "display text": lines that fit, "…" where it cuts), mapped back to the text's positions.
+#ifdef ST_TEXT_PANGO
 class TextLayout : public RefCounted {
 public:
     struct Params {
@@ -115,6 +117,107 @@ private:
     mutable std::vector<Line> lines_;
     mutable bool linesValid_ = false;
 };
+#else
+// Windows XP: our own shaping engine (Text_hb.cpp), HarfBuzz + FreeType with the same DirectWrite-shaped rules as the
+// Pango backend above. Positions are UTF-16 units of the text it was made from (wchar_t on Windows). A line's `line`
+// points to the display text's [first, last) range, which is what Canvas::drawLayout paints.
+class TextLayout : public RefCounted {
+public:
+    struct Params {
+        float maxWidth = 0, maxHeight = 0;    // maxHeight: lines below it are not shown (if trims)
+        float lineHeight = 0, baseline = 0;   // per line, DIPs
+        int maxLines = 0;
+        int align = 0;                        // TextAlign
+        bool wrap = false, trims = false;
+        // The font: an index into the loaded faces (Text_hb.cpp), its weight / optical size axes and the letter
+        // spacing (DIPs) every character is followed by.
+        int monoFace = 0;
+        float size = 14, weight = 400, opsz = 0, tracking = 0;
+    };
+    TextLayout(std::wstring_view text, const Params& params);
+    float GetMaxWidth() const { return p_.maxWidth; }
+    float GetMaxHeight() const { return p_.maxHeight; }
+    void SetMaxWidth(float w);
+    uint32_t length() const { return static_cast<uint32_t>(text_.size()); }
+    const std::wstring& text() const { return text_; }
+    float lineHeight() const { return p_.lineHeight; }
+    float baseline() const { return p_.baseline; }
+    // [pos, pos + len) at another weight and color (emphasizeRange); laid out again.
+    void emphasize(uint32_t pos, uint32_t len, float weight, const Color& color);
+
+    struct GlyphItem {
+        uint32_t gid = 0;
+        float x = 0, y = 0;        // from the layout's left / the line's baseline, DIPs
+        uint32_t cluster = 0;      // display text index of the character it starts
+    };
+    // A shaped segment with one font (the base style, or an emphasized range).
+    struct Run {
+        int face = 0;
+        float size = 0, weight = 0, opsz = 0;
+        Color color{-1, -1, -1, -1};   // alpha < 0: the layout's own color
+        uint32_t first = 0, end = 0;   // display text range
+        float x = 0;                   // left edge, DIPs from the layout's left
+        float advance = 0;
+        std::vector<GlyphItem> glyphs;
+    };
+    struct Range {
+        uint32_t first = 0, end = 0;   // display text range a line paints
+    };
+    struct Line {
+        const void* line;          // the Range this line paints
+        float x = 0;               // where the line's origin goes (alignment applied), DIPs from the box's left
+        float width = 0;           // advance with trailing whitespace
+        float visible = 0;         // advance without it
+        float pangoX = 0;          // the line's left in layout coordinates (always 0 here)
+        uint32_t start = 0, end = 0;
+        uint32_t newline = 0, trailingSpace = 0;
+        bool trimmed = false;
+    };
+    const std::vector<Line>& lines() const;
+    void invalidate() { linesValid_ = false; }
+    const std::vector<Run>& runs() const { return runs_; }
+    // x of display index i (caret positions, hit tests), DIPs from the layout's left.
+    float xAt(uint32_t i) const { return i < xAt_.size() ? xAt_[i] : (xAt_.empty() ? 0.f : xAt_.back()); }
+    const std::wstring& display() const { return display_; }
+    uint32_t displayLength() const { return static_cast<uint32_t>(display_.size()); }
+    // Text position (in text_) of display index i and back.
+    uint32_t positionAt(uint32_t displayIndex) const;
+    uint32_t displayIndex(uint32_t pos) const;
+    // Is display index `i` where a caret can go (a grapheme cluster boundary)?
+    bool isCursorPosition(uint32_t i) const;
+
+private:
+    struct Emphasis {
+        uint32_t pos, len;
+        float weight;
+        Color color;
+    };
+    ~TextLayout() override;
+    void applyWidth();
+    void setDisplay(std::wstring display, const std::vector<int>& offsets, bool modified);
+    void shape();
+    void breakLines() const;
+    float advance(std::wstring_view s) const;   // a run's width in this layout's base font
+    mutable std::vector<std::pair<uint32_t, uint32_t>> breaks_;   // display [start, end) of each line
+    bool pinned_ = false;
+    std::wstring text_, display_;
+    std::vector<int> offsets_;      // text position -> display index (text_.size() + 1)
+    std::vector<float> xAt_;        // display index -> x (display_.size() + 1)
+    std::vector<Run> runs_;
+    mutable std::vector<Range> ranges_;   // one per line
+    std::vector<bool> trimmed_;     // per display line
+    std::vector<Emphasis> emphasis_;
+    bool modified_ = false;
+    Params p_;
+    mutable float spaceW_ = -1, ellipsisW_ = -1;
+    mutable std::vector<Line> lines_;
+    mutable bool linesValid_ = false;
+};
+
+// Draws one line of `layout` with cairo, its origin at (originX, originY) in the cairo_t's user space, using the
+// current source for every run that has no color of its own (Canvas_cairo's text paths).
+void textShowLine(cairo_t* cr, const TextLayout* layout, const TextLayout::Line& line, double originX, double originY);
+#endif
 #endif
 
 TextMetrics textMetrics(TextLayout* layout);
@@ -183,7 +286,7 @@ struct TextOptions {
 class Fonts {
 public:
     static void init();       // builds the private collection from embedded fonts
-#ifdef _WIN32
+#ifdef ST_GFX_D2D
     static IDWriteFontCollection2* collection();
     static IDWriteTextFormat3* format(const TextStyle& style, const TextOptions& opts);   // cached
 #endif

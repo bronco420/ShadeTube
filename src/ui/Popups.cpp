@@ -65,7 +65,7 @@ std::wstring shownLabel(const MenuItem& it) {
 // invariant locale: Turkish collation keeps Ş / Ç / İ apart from S / C / I, which a keyboard without them can't type.
 bool startsWith(const std::wstring& text, const std::wstring& prefix) {
     if (prefix.empty() || text.size() < prefix.size()) return false;
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
     // The same folding as the search fields (case, accents, Turkish letters): core's foldForSearch.
     const std::wstring t = foldForSearch(text), p = foldForSearch(prefix);
     return t.compare(0, p.size(), p) == 0;
@@ -80,7 +80,7 @@ bool startsWith(const std::wstring& text, const std::wstring& prefix) {
 // Case and accent insensitive "contains" (the filter field).
 bool contains(const std::wstring& text, const std::wstring& part) {
     if (part.empty()) return true;
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
     return foldForSearch(text).find(foldForSearch(part)) != std::wstring::npos;
 #else
     return FindNLSStringEx(LOCALE_NAME_INVARIANT,

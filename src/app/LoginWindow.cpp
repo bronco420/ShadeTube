@@ -1,5 +1,37 @@
 #include "app/LoginWindow.h"
 
+#ifdef ST_XP
+// Windows XP: there is no WebView2 (Chromium) and IE6 cannot sign in to Google any more, so the window explains that
+// and points at the YouTube Music page's "Cookie başlığı" field (app/YtmHistoryUi), where a Cookie header copied from a
+// browser can be pasted. The answer is always a cancellation: the caller falls back to the pasted session.
+#include "core/Dispatcher.h"
+#include "core/Log.h"
+
+#include <windows.h>
+
+#include <string>
+#include <utility>
+
+namespace st::app {
+
+void LoginWindow::open(void* parentHwnd, std::wstring, LoginSpec spec, std::function<void(std::string)> onDone) {
+    ST_LOG_INFO(spec.logTag, "login window: not available on Windows XP (the Cookie header is pasted instead)");
+    const HWND parent = reinterpret_cast<HWND>(parentHwnd);
+    Dispatcher::post([parent, title = spec.title, onDone = std::move(onDone)]() mutable {
+        MessageBoxW(parent,
+                    L"Windows XP'de Google oturumu açılamıyor: gömülü bir tarayıcı yok ve Internet Explorer 6 Google "
+                    L"hesabına giriş yapamıyor.\n\n"
+                    L"Bunun yerine, güncel bir tarayıcıda music.youtube.com adresine giriş yapıp bir isteğin Cookie "
+                    L"başlığını kopyalayın ve YouTube Music ayarlarındaki \"Cookie başlığı\" alanına yapıştırın.",
+                    title.c_str(), MB_OK | MB_ICONINFORMATION);
+        if (onDone) onDone(std::string{});
+    });
+}
+
+} // namespace st::app
+
+#else
+
 #include "core/Dispatcher.h"
 #include "core/Env.h"
 #include "core/Log.h"
@@ -273,3 +305,5 @@ void LoginWindow::open(void* parentHwnd, std::wstring userDataDir, LoginSpec spe
 }
 
 } // namespace st::app
+
+#endif   // !ST_XP

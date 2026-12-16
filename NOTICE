@@ -1,0 +1,23 @@
+ShadeTube — Windows XP fork
+===========================
+
+This repository is a fork of ShadeTube by shadesofdeath:
+
+    https://github.com/shadesofdeath/ShadeTube
+    Upstream version: v0.18.0 (commit 7d83ced7cf28d5dcbce0e837e70bedd710733ba7)
+
+Original work Copyright (c) 2026, shadesofdeath.
+All rights reserved.
+
+The original work and the modifications in this fork are distributed under
+the BSD 4-Clause License; see the LICENSE file for the full text.
+
+This product includes software developed by shadesofdeath.
+
+Modifications in this fork: Windows XP SP2 (32-bit) target (ST_XP),
+rendering with cairo and HarfBuzz/FreeType instead of Direct2D/DirectWrite,
+DirectSound through miniaudio instead of WASAPI, libcurl/OpenSSL instead of
+WinHTTP/BCrypt, hand-written XP shims for Vista+ APIs, XP file dialog and
+message boxes, embedded assets and classic BMP-frame icons for XP, Spotify
+link resolution through Spotify's public embed data, and audio/UI pacing
+tuning for single-core Windows XP machines.

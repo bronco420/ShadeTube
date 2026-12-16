@@ -15,7 +15,11 @@
 #ifdef _WIN32
 #include <windows.h>
 // <windows.h> first
+#if defined(ST_XP)
+#include <openssl/evp.h>   // Windows XP: no bcrypt.dll (Vista+); SHA-1 from OpenSSL libcrypto
+#else
 #include <bcrypt.h>
+#endif
 #else
 #include <glib.h>
 #endif
@@ -351,6 +355,12 @@ std::string sha1Hex(std::string_view bytes) {
     std::string out(hexDigest);   // lower-case hex
     g_free(hexDigest);
     return out;
+#elif defined(ST_XP)
+    unsigned char digest[20] = {};
+    unsigned int n = 0;
+    if (EVP_Digest(bytes.data(), bytes.size(), digest, &n, EVP_sha1(), nullptr) != 1 || n != sizeof digest)
+        throw std::runtime_error("SHA-1 computation failed");
+    return hexOf(digest, sizeof digest);
 #else
     BCRYPT_ALG_HANDLE alg = nullptr;
     NTSTATUS st = BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA1_ALGORITHM, nullptr, 0);

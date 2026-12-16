@@ -27,7 +27,7 @@
 #include "video/SyncScheduler.h"
 #include "video/VideoDecoder.h"
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #include "gfx/Device.h"
 
 #include <d3d11.h>
@@ -48,7 +48,7 @@ public:
     VideoPlayer(const VideoPlayer&) = delete;
     VideoPlayer& operator=(const VideoPlayer&) = delete;
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     // The picture for the audio clock at this paint (`clockUs` = the heard media time when the frame is shown,
     // `rate` its speed, `nowMs` real time). nullptr until the first frame is there. Call inside a paint (BeginDraw).
     ID2D1Bitmap1* frame(ID2D1DeviceContext* dc, int64_t clockUs, double rate, double nowMs);
@@ -79,7 +79,7 @@ public:
     bool expired() const { return decoder_ && decoder_->expired(); }
     std::string error() const { return decoder_ ? decoder_->error() : std::string("released"); }
     bool lost() const { return lost_; }                   // the device went: make a new player
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     bool needsSoftware() const { return processorFailed_; }   // lost because the GPU can't convert: reopen in software
 #else
     bool needsSoftware() const { return false; }
@@ -91,7 +91,7 @@ public:
     float bufferedFraction() const { return decoder_ ? decoder_->bufferedFraction() : 0.f; }   // of the stream downloaded
 
 private:
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     bool convert(ID2D1DeviceContext* dc, const VideoDecoder::Frame& f);
     bool ensureProcessor();
 #else
@@ -107,7 +107,7 @@ private:
     uint64_t generation_ = 0;
     bool lost_ = false;
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     // Hardware conversion (NV12 slot -> BGRA display texture).
     Microsoft::WRL::ComPtr<ID3D11VideoDevice> vdev_;
     Microsoft::WRL::ComPtr<ID3D11VideoContext> vctx_;

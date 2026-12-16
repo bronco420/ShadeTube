@@ -515,7 +515,11 @@ public:
         if (p && p->isPlaying() && t) {
             double ms = 1e300;
             const bool waveShown = mode_ == Mode::Wide || (mode_ == Mode::Square && rv > 0.01f);
+#ifdef ST_XP
+            if (waveShown) ms = seek_->waveMoving() ? 160.0 : 250.0;
+#else
             if (waveShown) ms = seek_->waveMoving() ? ui::kWaveFrameMs : 250;
+#endif
             if (mode_ == Mode::Wide) ms = std::min(ms, untilNextLyricMs(pos));
             if (mode_ == Mode::Strip && !live_) {
                 const double perPixel = dur > 0 ? static_cast<double>(dur) / std::max(1.f, r.w * c.scale()) : 1000;

@@ -3,6 +3,7 @@
 // (ID2D1Bitmap1, a device object: the idle release and device loss drop it); on Linux a cairo image surface (32-bit
 // premultiplied ARGB, which is B, G, R, A in memory: the same bytes as Windows' 32bpp PBGRA). Both report their size
 // with GetSize() (DIPs at 96 DPI, i.e. pixels) and GetPixelSize().
+#include "gfx/Backend.h"
 #include "gfx/ComPtr.h"
 #include "gfx/Types.h"
 
@@ -10,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#ifdef _WIN32
+#ifdef ST_GFX_D2D
 #include <d2d1_3.h>
 
 namespace st::gfx {

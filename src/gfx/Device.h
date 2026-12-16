@@ -20,6 +20,7 @@
 // Linux (Device_linux.cpp): drawing is cairo on image surfaces in process memory, so there is no device to create, lose
 // or release; Device keeps the same interface (release hooks still run on release(), generation() stays 1) so the
 // callers are written once.
+#include "gfx/Backend.h"
 #include "gfx/Bitmap.h"
 #include "gfx/ComPtr.h"
 
@@ -28,7 +29,13 @@
 #include <utility>
 #include <vector>
 
-#ifdef _WIN32
+#ifdef ST_GFX_CAIRO
+// cairo, forward declared at global scope (cairo.h's own typedef when it is included).
+typedef struct _cairo cairo_t;
+typedef struct _cairo_surface cairo_surface_t;
+#endif
+
+#ifdef ST_GFX_D2D
 #include <d2d1_3.h>
 #include <d3d11_1.h>
 #include <dcomp.h>
@@ -188,7 +195,7 @@ private:
 };
 
 } // namespace st::gfx
-#else   // ---- Linux ------------------------------------------------------------------------------------------------
+#else   // ---- cairo (Linux, Windows XP) ----------------------------------------------------------------------------
 
 namespace st::gfx {
 
@@ -231,6 +238,50 @@ public:
 private:
     int token_;
 };
+
+#ifdef _WIN32
+// Windows XP: a frame is a cairo image surface in process memory that end() blits to the window with GDI (a DIB
+// section, so the pixels live in the kernel's shared memory and BitBlt only copies them). The same interface as the
+// Direct2D target, so ui/Window is written once; there is no device to lose and no composition (no DirectComposition
+// before Windows 8), so composition() is false and a window is opaque.
+class WindowTarget {
+public:
+    explicit WindowTarget(HWND hwnd);
+    ~WindowTarget();
+    WindowTarget(const WindowTarget&) = delete;
+    WindowTarget& operator=(const WindowTarget&) = delete;
+
+    void resize(UINT widthPx, UINT heightPx, float dpi);
+    cairo_t* begin();                       // nullptr when the window has no area
+    bool end(UINT syncInterval = 1);        // presents; false when nothing could be presented
+    void abandon();
+    HANDLE frameLatencyWaitable() const { return nullptr; }
+    void useComposition() {}
+    bool composition() const { return false; }
+    bool hasSwapChain() const { return surface_ != nullptr; }
+    void release();
+    float dpi() const { return dpi_; }
+    float scale() const { return dpi_ / 96.f; }
+    UINT widthPx() const { return width_; }
+    UINT heightPx() const { return height_; }
+
+private:
+    void create(uint32_t w, uint32_t h);
+    void destroy();
+
+    HWND hwnd_;
+    HDC memDc_ = nullptr;
+    HBITMAP dib_ = nullptr;
+    HGDIOBJ oldBitmap_ = nullptr;
+    void* bits_ = nullptr;
+    cairo_surface_t* surface_ = nullptr;
+    cairo_t* cr_ = nullptr;
+    UINT width_ = 0, height_ = 0;
+    float dpi_ = 96.f;
+    bool drawing_ = false;
+    DeviceHook hook_{[this] { release(); }};
+};
+#endif
 
 } // namespace st::gfx
 #endif

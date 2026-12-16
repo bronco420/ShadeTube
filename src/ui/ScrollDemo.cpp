@@ -259,6 +259,10 @@ void traceScrollFrame(const ScrollView* view, float y, float target, float veloc
 namespace {
 
 std::wstring g_spec;
+
+// The two timers' procedures (defined below, before startScrollDemo).
+VOID CALLBACK summaryTimerProc(HWND, UINT, UINT_PTR, DWORD);
+VOID CALLBACK scriptTimerProc(HWND, UINT, UINT_PTR, DWORD);
 Window* g_window = nullptr;
 
 // 2.5 s after startup: the script starts at the given point (window DIPs; default 60 % across, middle).
@@ -282,10 +286,7 @@ void startScript() {
     POINT screen{static_cast<LONG>(at.x * scale), static_cast<LONG>(at.y * scale)};
     ClientToScreen(win.hwnd(), &screen);
     std::thread(play, win.hwnd(), MAKELPARAM(screen.x, screen.y), std::move(ev)).detach();
-    SetTimer(nullptr, 0, static_cast<UINT>(t + 1500), [](HWND, UINT, UINT_PTR id2, DWORD) {
-        KillTimer(nullptr, id2);
-        logSummary();
-    });
+    SetTimer(nullptr, 0, static_cast<UINT>(t + 1500), &summaryTimerProc);
 #else
     auto* p = new Player{&win, at, std::move(ev)};
     p->start = frame::realNow();
@@ -295,6 +296,17 @@ void startScript() {
         return G_SOURCE_REMOVE;
     }, nullptr);
 #endif
+}
+
+// The two timers' procedures: SetTimer() wants a __stdcall TIMERPROC, which a captureless lambda is not on i686.
+VOID CALLBACK summaryTimerProc(HWND, UINT, UINT_PTR id, DWORD) {
+    KillTimer(nullptr, id);
+    logSummary();
+}
+
+VOID CALLBACK scriptTimerProc(HWND, UINT, UINT_PTR id, DWORD) {
+    KillTimer(nullptr, id);
+    startScript();
 }
 
 } // namespace
@@ -313,10 +325,7 @@ void startScrollDemo(Window& w) {
     g_trace = true;
     g_records.reserve(20000);
 #ifdef _WIN32
-    SetTimer(nullptr, 0, 2500, [](HWND, UINT, UINT_PTR id, DWORD) {
-        KillTimer(nullptr, id);
-        startScript();
-    });
+    SetTimer(nullptr, 0, 2500, &scriptTimerProc);
 #else
     g_timeout_add(2500, [](gpointer) -> gboolean {
         startScript();

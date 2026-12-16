@@ -2118,6 +2118,10 @@ void NowPlayingView::paint(Canvas& c) {
         if (seek_->waveMoving()) next = ui::kWaveFrameMs;
         if (shownTab_ == Tab::Lyrics && state_ == LyricsState::Synced) next = std::min(next, lyricsFrameMs());
         if (driftMs > 0) next = std::min(next, driftMs);
+#ifdef ST_XP
+        // Every repaint is a whole cairo frame on the CPU here: slower frames keep the audio thread fed.
+        next = std::max(next, 160.0);
+#endif
         if (auto* w = window()) {
             if (driftMs > 0) {   // the backdrop moves: whole frames
                 // the flowing wave alone: paced by presentation (~30 fps at any refresh rate)

@@ -20,6 +20,14 @@
 // PKEY_* definitions (selectany) for this file.
 #include <initguid.h>
 #include <propkey.h>
+#ifdef ST_XP
+// Windows XP has no property system (propsys is Vista+): the XP reader takes durations and tags from FFmpeg's demuxer.
+extern "C" {
+#include <libavformat/avformat.h>
+#include <libavutil/dict.h>
+}
+#include "audio/TagWriter.h"
+#endif
 #else
 // Linux: tags through audio/TagWriter's reader (MP3 / FLAC / MP4, the formats the tag editor writes) and the Ogg
 // reader; the duration of every file, and the tags of the other formats (WAV, WMA, ADTS AAC), from FFmpeg's demuxer.
@@ -381,8 +389,23 @@ constexpr wchar_t kSep = L'\\';
 
 // Names the UTF-8 model (index, ids, file URLs, settings) can hold: no unpaired UTF-16 surrogates.
 bool validUtf16(std::wstring_view s) {
+#ifdef ST_XP
+    // XP's WideCharToMultiByte rejects WC_ERR_INVALID_CHARS; an unpaired surrogate is the only invalid UTF-16 the model
+    // has to reject, so it is looked for directly.
+    for (size_t i = 0; i < s.size(); ++i) {
+        const wchar_t c = s[i];
+        if (c >= 0xD800 && c <= 0xDBFF) {
+            if (i + 1 >= s.size() || s[i + 1] < 0xDC00 || s[i + 1] > 0xDFFF) return false;
+            ++i;
+        } else if (c >= 0xDC00 && c <= 0xDFFF) {
+            return false;
+        }
+    }
+    return true;
+#else
     return s.empty() || WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), nullptr, 0,
                                             nullptr, nullptr) > 0;
+#endif
 }
 
 // Folders the walk never enters: junctions / symlinks / mount points (name surrogates: loops; cloud placeholder
@@ -576,7 +599,7 @@ int64_t unixNow() {
     return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
 // What FFmpeg's demuxer knows of a file from its headers: the duration, and the tags / attached picture of formats our
 // own reader doesn't parse (WAV LIST INFO, WMA, ADTS AAC ID3). find_stream_info (which reads frames) only runs when the
 // headers give no duration (an MP3 without a Xing header: estimated from the bit rate).
@@ -805,14 +828,24 @@ ScanCancel::ThreadScope::~ThreadScope() {
 #endif
 }
 
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
+// XP takes this body too: it reads the tags with the app's own parsers and FFmpeg's demuxer, because the Windows
+// property system the reader below uses (and its codecs) starts at Vista.
 bool readFile(Entry& e, const fs::path& coverDir, const ScanCancel* cancel) {
     const auto stop = [cancel] { return cancel && cancel->requested(); };
     // Access denied / vanished: skip.
     const std::string file = toUtf8(e.path);
+#if defined(_WIN32)
+    const std::wstring open = openablePath(e.path);
+    const HANDLE h = CreateFileW(open.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    CloseHandle(h);
+#else
     const int fd = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
     ::close(fd);
+#endif
     if (stop()) return false;
 
     e.title.clear();

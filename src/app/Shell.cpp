@@ -1576,7 +1576,13 @@ void PlayerBar::paint(Canvas& c) {
             // Only the wave and the times change (Now Playing: the spectrum strip too): Linux and Android repaint just
             // those (Windows: whole frames). Not the whole bar: its cover glow and titles are most of a phone's frame.
             // Not flowing (a straight bar): the same areas, for the time and the progress head.
+#ifdef ST_XP
+            // XP repaints the whole window with cairo on the CPU (no partial areas, no GPU): keep the player bar at a
+            // few frames a second while sound plays so the audio thread keeps the machine.
+            const double ms = flowing ? 160.0 : nowPlaying_ ? 200.0 : 250.0;
+#else
             const double ms = flowing ? ui::kWaveFrameMs : nowPlaying_ ? 33 : 250;
+#endif
             // (the bar's rects are its own: from its origin; the wave's head reaches a few DIPs past the wave)
             for (const Rect& a : {seek_->rect().inset(-6, -8), elapsedRect_, totalRect_, nowPlaying_ ? stripRect_ : Rect{}})
                 if (!a.empty()) w->invalidateAfterShown(ms, toWindow(a.offset(r.x, r.y)));

@@ -1,6 +1,8 @@
 #pragma once
 // Small geometry/color value types used across gfx and ui. All coordinates are DIPs (device-independent).
-#ifdef _WIN32
+#include "gfx/Backend.h"
+
+#ifdef ST_GFX_D2D
 #include <d2d1_3.h>
 #endif
 
@@ -43,7 +45,7 @@ struct Rect {
     Rect center(float cw, float ch) const { return {x + (w - cw) * 0.5f, y + (h - ch) * 0.5f, cw, ch}; }
     Rect scaled(float s) const { return center(w * s, h * s); }
 
-#ifdef _WIN32
+#ifdef ST_GFX_D2D
     D2D1_RECT_F d2d() const { return D2D1::RectF(x, y, x + w, y + h); }
 #endif
 };
@@ -56,7 +58,7 @@ struct Color {
     }
     Color withAlpha(float alpha) const { return {r, g, b, alpha}; }
     Color mulAlpha(float m) const { return {r, g, b, a * m}; }
-#ifdef _WIN32
+#ifdef ST_GFX_D2D
     D2D1_COLOR_F d2d() const { return {r, g, b, a}; }
 #endif
     bool operator==(const Color&) const = default;
@@ -83,7 +85,7 @@ inline float snap(float v, float scale) { return std::round(v * scale) / scale; 
 // a * b applies a first). On Windows it is D2D1::Matrix3x2F itself; elsewhere a value type with the same members and
 // factory functions (the subset the app uses), so transforms are written once:
 // gfx::Matrix::Scale(s, s, {cx, cy}) * gfx::Matrix::Translation(x, y).
-#ifdef _WIN32
+#ifdef ST_GFX_D2D
 using Matrix = D2D1::Matrix3x2F;
 #else
 struct Matrix {

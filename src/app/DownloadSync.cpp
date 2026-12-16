@@ -18,11 +18,11 @@
 #include "ytmusic/YtMusic.h"
 #include "ui/Window.h"
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Networking.Connectivity.h>
-#else
+#elif !defined(_WIN32)
 #include <gio/gio.h>   // GNetworkMonitor: metered networks
 #endif
 
@@ -148,7 +148,10 @@ void save() {
 // limit). Unknown (no profile, API failure) = not metered. Linux: GNetworkMonitor's network-metered (NetworkManager's
 // metered flag, guessed or set by the user; the portal in a Flatpak); false where the monitor can't tell.
 bool queryMetered() {
-#ifndef _WIN32
+#if defined(_WIN32) && defined(ST_XP)
+    // XP has neither the Connectivity API nor a metered-connection policy to honour: nothing to throttle.
+    return false;
+#elif !defined(_WIN32)
     GNetworkMonitor* monitor = g_network_monitor_get_default();
     return monitor && g_network_monitor_get_network_metered(monitor);
 #else

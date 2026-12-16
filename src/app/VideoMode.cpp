@@ -12,6 +12,7 @@
 #include "app/VideoWindow.h"
 #include "app/WinShell.h"
 #include "catalog/TrackKind.h"
+#include "core/CallbackConv.h"
 #include "core/I18n.h"
 #include "core/Log.h"
 #include "core/Settings.h"
@@ -33,7 +34,7 @@
 #include <unordered_map>
 #include <vector>
 
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
 #include "app/WinCompat_linux.h"
 #endif
 
@@ -68,8 +69,8 @@ struct State {
     int refreshes = 0;          // new URLs after the old one was refused (403) while playing
     bool software = false;      // the GPU path failed for this video
     std::unique_ptr<video::VideoPlayer> player;
-#ifndef _WIN32
-    // Linux: the player's picture (BGRA in memory) copied into a cairo bitmap once per new frame (Picture::serial),
+#if !defined(_WIN32) || defined(ST_XP)
+    // Linux / XP: the player's picture (BGRA in memory) copied into a cairo bitmap once per new frame (Picture::serial),
     // shared by the views that show it; dropped with the player.
     gfx::BitmapPtr frame;
     uint64_t frameSerial = 0;
@@ -133,7 +134,7 @@ void dropPlayer(const char* why) {
     logStats();         // what it showed since the last line
     s.player.reset();   // joins the decoder: its thread, GPU surfaces and download go now
     s.hasPicture = false;
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
     s.frame = nullptr;
     s.frameSerial = 0;
 #endif
@@ -299,7 +300,7 @@ void openPlayer() {
     try {
         s.player = std::make_unique<video::VideoPlayer>(std::move(src), startUs, s.software);
         s.hasPicture = false;
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
         s.frame = nullptr;   // a new player counts its serials from the start again
         s.frameSerial = 0;
 #endif
@@ -307,7 +308,7 @@ void openPlayer() {
         s.errSumUs = s.errMaxUs = 0;
         s.errCount = s.offCount = 0;
         s.statsAt = ui::frame::realNow();
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
         const char* path = s.software ? "software" : "GPU";
 #else
         const char* path = "software";   // FFmpeg on the CPU
@@ -615,7 +616,7 @@ void paint(gfx::Canvas& c, const Rect& r, const VideoView& view) {
     auto* p = ctx().player;
     const bool inline_ = view.style() == VideoView::Style::Inline;
     const auto* t = currentTrack();
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     ID2D1Bitmap1* bmp = nullptr;
 #else
     gfx::Bitmap* bmp = nullptr;   // s.frame, when the player has a picture for this paint
@@ -632,7 +633,7 @@ void paint(gfx::Canvas& c, const Rect& r, const VideoView& view) {
         pt = s.map.at(audible ? std::max(0.0, clock.at(displayMs)) / 1000.0 : 0.0);
         const int64_t clockUs = static_cast<int64_t>(std::max(0.0, pt.videoSec) * 1e6);
         const double rate = audible ? clock.rate * pt.rate : 0.0;
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
         bmp = s.player->frame(c.dc(), clockUs, rate, displayMs);
 #else
         // The scheduler's frame for this paint, copied into the shared bitmap once per new picture (the other view
@@ -690,7 +691,7 @@ void paint(gfx::Canvas& c, const Rect& r, const VideoView& view) {
     s.hasPicture = bmp != nullptr && alpha >= 0.99f;
     const float radius = gfx::radii().art;
     if (bmp) {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
         const D2D1_RECT_F src = s.player->sourceRect();
         Rect dst = fit(r, src.right - src.left, src.bottom - src.top);
 #else
@@ -705,7 +706,7 @@ void paint(gfx::Canvas& c, const Rect& r, const VideoView& view) {
         if (inline_) c.pushRoundedClip(dst, radius);
         // Smaller than the picture (Now Playing): multi-sample linear, which needs no pre-scaled copy (high-quality cubic
         // keeps a downscaled intermediate per frame in Direct2D's cache); larger (the window, full screen): cubic.
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
         const bool down = dst.w * c.scale() < src.right - src.left;
         c.dc()->DrawBitmap(bmp, dst.d2d(), alpha, down ? D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR : D2D1_INTERPOLATION_MODE_CUBIC, &src);
 #else
@@ -797,7 +798,7 @@ void startDemo() {
         const size_t eq = s.find(L'=', at);
         Step step{s.substr(0, at), eq == std::wstring::npos ? std::wstring() : s.substr(eq + 1)};
         const UINT ms = static_cast<UINT>(std::max(1, _wtoi(s.c_str() + at + 1)));
-        const UINT_PTR id = SetTimer(nullptr, 0, ms, [](HWND, UINT, UINT_PTR timer, DWORD) {
+        const UINT_PTR id = SetTimer(nullptr, 0, ms, [](HWND, UINT, UINT_PTR timer, DWORD) ST_CALLBACK {
             KillTimer(nullptr, timer);
             const auto it = steps.find(timer);
             if (it == steps.end()) return;

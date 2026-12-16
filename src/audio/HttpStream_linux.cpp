@@ -1,6 +1,7 @@
 // HttpStream on Linux: libcurl's multi interface driven by the owner thread (see HttpStream.h). The body is pulled:
 // the write callback queues what arrives and pauses the transfer when enough waits, read() hands it out and resumes
-// it. Every wait polls the sockets together with the cancel event. Shoutcast v1's "ICY 200 OK" status line is taken
+// it. Every wait polls the sockets together with the cancel event (on Windows XP, where that event is a HANDLE and not a
+// descriptor, on its own: a short wait on the sockets, then the event). Shoutcast v1's "ICY 200 OK" status line is taken
 // as HTTP 200 by curl itself (CURLOPT_HTTP200ALIASES), so no raw socket path is needed here; the app-wide proxy
 // (core/Proxy) applies to it as to everything else.
 #include "audio/HttpStream.h"
@@ -184,8 +185,14 @@ struct HttpStream::Impl {
                 }
             }
             if (ready() || done) return 0;
+#if defined(_WIN32) && defined(ST_XP)
+            // Windows XP: the cancel event is a HANDLE, not a descriptor, so it cannot join curl's wait set; a short
+            // wait on the sockets, then a look at the event, keeps the cancel latency under 50 ms.
+            curl_multi_poll(multi, nullptr, 0, 50, nullptr);
+#else
             curl_waitfd extra{plat::eventFd(cancel), CURL_WAIT_POLLIN, 0};
             curl_multi_poll(multi, cancel ? &extra : nullptr, cancel ? 1 : 0, 500, nullptr);
+#endif
             if (cancelled()) return 1;
             if (queued.size() != lastQueued || headersDone) {
                 lastQueued = queued.size();

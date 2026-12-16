@@ -15,6 +15,7 @@
 #include "app/Router.h"
 #include "app/Together.h"
 #include "audio/KeyNotation.h"
+#include "core/CallbackConv.h"
 #include "core/Dispatcher.h"
 #include "core/I18n.h"
 #include "core/Log.h"
@@ -640,7 +641,7 @@ void TrackTable::scheduleDemo() {
     }
     g_demoTable = this;
     g_demoRef = life_.ref();
-    SetTimer(nullptr, 0, 900, [](HWND, UINT, UINT_PTR id, DWORD) {
+    SetTimer(nullptr, 0, 900, [](HWND, UINT, UINT_PTR id, DWORD) ST_CALLBACK {
         KillTimer(nullptr, id);
         if (g_demoRef.expired() || !g_demoTable) return;
         for (const auto& s : g_demoSteps) g_demoTable->runDemoStep(s);

@@ -8,7 +8,7 @@
 #include "core/SafeFile.h"
 #include "core/Utf.h"
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #include <windows.h>
 #include <winhttp.h>
 #else
@@ -1274,7 +1274,7 @@ fs::path downloadPath(const fs::path& root, const Episode& e) {
 
 namespace {
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 struct Handle {
     HINTERNET h = nullptr;
     Handle() = default;
@@ -1619,7 +1619,7 @@ struct Client::Impl {
         Clock::time_point at;
     };
     std::unordered_map<std::string, Entry> cache;
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     HINTERNET sessions[3] = {};     // one per kind of the app-wide proxy setting (core/Proxy)
 #endif
     // Where a call without `allowLocal` may send requests (the URL and every redirect hop); tests replace it.
@@ -1631,7 +1631,7 @@ struct Client::Impl {
         return publicUrl;
     }
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
     ~Impl() {
         for (HINTERNET s : sessions)
             if (s) WinHttpCloseHandle(s);

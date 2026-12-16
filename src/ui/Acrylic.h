@@ -71,10 +71,10 @@ public:
 
 private:
     bool needsCapture(Window& w, const Rect& area, Color surface, float scale);
-#ifndef _WIN32
+#ifndef ST_GFX_D2D
     void captureCairo(Canvas& c, Window& w, const Rect& area, Color surface);
 #endif
-#ifdef _WIN32
+#ifdef ST_GFX_D2D
     gfx::ComPtr<ID2D1Bitmap1> bitmap_;
     gfx::ComPtr<ID2D1BitmapBrush1> brush_;
 #else

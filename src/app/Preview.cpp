@@ -12,6 +12,7 @@
 #include "app/Source.h"
 #include "app/Together.h"
 #include "catalog/TrackKind.h"
+#include "core/CallbackConv.h"
 #include "core/Dispatcher.h"
 #include "core/I18n.h"
 #include "core/Log.h"
@@ -311,7 +312,7 @@ void Controller::sync() {
         if (!session.active()) overlay->close();
     }
     if (session.active() && !timer) {
-        timer = SetTimer(nullptr, 0, 50, [](HWND, UINT, UINT_PTR, DWORD) { controller().tick(); });
+        timer = SetTimer(nullptr, 0, 50, [](HWND, UINT, UINT_PTR, DWORD) ST_CALLBACK { controller().tick(); });
         buttonUpTicks = 0;
     } else if (!session.active() && timer) {
         KillTimer(nullptr, timer);
@@ -456,7 +457,7 @@ void scheduleDemo() {
     if (demoSteps().empty()) return;
     controller().demo = true;
     g_demoStart = nowMs();
-    SetTimer(nullptr, 0, 20, [](HWND, UINT, UINT_PTR id, DWORD) {
+    SetTimer(nullptr, 0, 20, [](HWND, UINT, UINT_PTR id, DWORD) ST_CALLBACK {
         auto& steps = demoSteps();
         const double t = nowMs() - g_demoStart;
         while (!steps.empty() && steps.front().at <= t) {

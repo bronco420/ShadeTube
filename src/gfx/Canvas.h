@@ -3,6 +3,7 @@
 // one reusable solid brush, effects created lazily and reused). Linux: over a cairo context on an image surface
 // (Canvas_cairo.cpp; layers are cairo groups, blur and shadows are CPU box blurs of cached masks). Android (ST_SKIA):
 // over an SkCanvas (Canvas_skia.cpp): the window's frames on the GPU, offscreen renders on the CPU.
+#include "gfx/Backend.h"
 #include "gfx/Bitmap.h"
 #include "gfx/Device.h"
 #include "gfx/Text.h"
@@ -16,10 +17,10 @@
 #include <utility>
 #include <vector>
 
-#ifndef _WIN32
+#ifdef ST_GFX_CAIRO
 typedef struct _cairo cairo_t;
 #endif
-#ifdef ST_SKIA
+#ifdef ST_GFX_SKIA
 class SkCanvas;
 class SkPaint;
 #endif
@@ -60,7 +61,7 @@ public:
 private:
     friend class Canvas;
     std::vector<std::vector<Point>> rings_;
-#ifdef _WIN32
+#ifdef ST_GFX_D2D
     mutable ComPtr<ID2D1PathGeometry> geometry_;   // made on the first draw
     mutable bool failed_ = false;
 #endif
@@ -68,13 +69,13 @@ private:
 
 class Canvas {
 public:
-#ifdef _WIN32
+#ifdef ST_GFX_D2D
     Canvas(ID2D1DeviceContext5* dc, float scale);
     ID2D1DeviceContext5* dc() const { return dc_; }
     // The canvas' shared solid brush set to `c` (valid until the next call that sets a color): for drawing straight on
     // dc() (gfx::TextShape).
     ID2D1SolidColorBrush* solid(const Color& c) { return brush(c); }
-#elif defined(ST_SKIA)
+#elif defined(ST_GFX_SKIA)
     // `canvas` draws in pixels; the canvas applies `scale` (pixels per DIP) itself. `size` = the target's size in DIPs.
     Canvas(SkCanvas* canvas, float scale, Size size);
     SkCanvas* sk() const { return sk_; }
@@ -192,8 +193,8 @@ public:
     // Scale around a point (press/hover micro-interactions).
     void pushScale(float s, Point center);
 
-#ifndef _WIN32
-    // Linux only: a layout drawn with a horizontal gradient from `a` at layout x `x0` to `b` at `x1` (the karaoke fill),
+#ifdef ST_GFX_CAIRO
+    // cairo only: a layout drawn with a horizontal gradient from `a` at layout x `x0` to `b` at `x1` (the karaoke fill),
     // its top-left at `origin` (not snapped).
     void textGradient(TextLayout* layout, Point origin, float x0, float x1, const Color& a, const Color& b);
     // Linux only: a layout drawn at `origin` without snapping to whole pixels (under a scale transform).
@@ -203,7 +204,7 @@ public:
 #endif
 
 private:
-#ifdef _WIN32
+#ifdef ST_GFX_D2D
     ID2D1SolidColorBrush* brush(const Color& c);
 
     ID2D1DeviceContext5* dc_;
@@ -212,7 +213,7 @@ private:
 #else
     void applyMatrix();
     void popLayerNow();
-#ifdef ST_SKIA
+#ifdef ST_GFX_SKIA
     // `paint` colors the glyphs (a run with a color of its own keeps the paint's shader, if any, and alpha).
     void drawLayout(TextLayout* layout, float x, float y, bool snapLines, const SkPaint& paint);
     SkCanvas* sk_;

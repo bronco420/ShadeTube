@@ -23,7 +23,8 @@
 #ifdef _WIN32
 #include <shobjidl.h>
 #include <wrl/client.h>
-#else
+#endif
+#if !defined(_WIN32) || defined(ST_XP)
 #include "ui/FileDialog.h"
 #endif
 
@@ -55,7 +56,7 @@ std::wstring durationHint(int hitSec, int songSec) {
 
 // .lrc / .txt picker (IFileOpenDialog) owned by the main window. Modal: call it posted (outside a widget event).
 std::wstring pickLyricsFile() {
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
     ui::filedialog::Options o;
     o.title = tr(L"Söz dosyası seç");
     o.filters = {{tr(L"Şarkı sözleri (.lrc, .txt)"), {L"*.lrc", L"*.txt"}}, {tr(L"Tüm dosyalar"), {L"*"}}};

@@ -17,7 +17,8 @@
 #ifdef _WIN32
 #include <shobjidl.h>
 #include <wrl/client.h>
-#else
+#endif
+#if !defined(_WIN32) || defined(ST_XP)
 #include "ui/FileDialog.h"
 #endif
 
@@ -54,7 +55,7 @@ std::filesystem::path previewDir() {
 
 // Image file picker (IFileOpenDialog) owned by the main window. Modal: call it posted (outside a widget event).
 std::wstring pickImageFile() {
-#ifndef _WIN32
+#if !defined(_WIN32) || defined(ST_XP)
     ui::filedialog::Options o;
     o.title = tr(L"Kapak görseli seç");
     o.filters = {{tr(L"Görseller (JPEG, PNG, WebP)"),

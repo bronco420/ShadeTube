@@ -1,5 +1,37 @@
 #include "app/Smtc.h"
 
+#ifdef ST_XP
+// Windows XP: System Media Transport Controls are Windows 10 (C++/WinRT), so there is no system media flyout.
+// The class stays inert: init() logs once and returns false, every setter is a no-op (Smtc.h's contract).
+#include "core/Log.h"
+
+namespace st::app {
+
+struct Smtc::Impl {};
+
+Smtc::Smtc() : impl_(std::make_unique<Impl>()) {}
+Smtc::~Smtc() = default;
+
+bool Smtc::init(void*) {
+    ST_LOG_INFO("smtc", "system media controls are not available on Windows XP");
+    return false;
+}
+
+bool Smtc::ready() const { return false; }
+
+void Smtc::setTrack(const catalog::Track&) {}
+void Smtc::setPlaying(bool) {}
+void Smtc::setTimeline(int64_t, int64_t) {}
+void Smtc::setNavigation(bool, bool) {}
+void Smtc::setVolume(double) {}
+void Smtc::setShuffle(bool) {}
+void Smtc::setLoop(Loop) {}
+void Smtc::clear() {}
+
+} // namespace st::app
+
+#else
+
 #include "core/Async.h"
 #include "core/Dispatcher.h"
 #include "core/Http.h"
@@ -363,3 +395,5 @@ void Smtc::clear() {
 }
 
 } // namespace st::app
+
+#endif   // !ST_XP

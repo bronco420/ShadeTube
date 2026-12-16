@@ -8,6 +8,7 @@
 #include "core/Log.h"
 #include "core/Paths.h"
 #include "core/SafeFile.h"
+#include "core/CallbackConv.h"
 #include "core/Utf.h"
 
 #include <nlohmann/json.hpp>
@@ -65,11 +66,27 @@ std::wstring winError(DWORD code) {
 }
 
 fs::path knownFolder(REFKNOWNFOLDERID id) {
+#ifdef ST_XP
+    // SHGetKnownFolderPath is Vista+: map the ids the installer asks for onto the CSIDL folders XP has. The
+    // per-user "Programs" folder does not exist before Windows 7, so that one stays empty and the caller
+    // falls back to %LOCALAPPDATA%\Programs.
+    int csidl = -1;
+    if (IsEqualGUID(id, FOLDERID_LocalAppData)) csidl = CSIDL_LOCAL_APPDATA;
+    else if (IsEqualGUID(id, FOLDERID_Programs)) csidl = CSIDL_PROGRAMS;
+    else if (IsEqualGUID(id, FOLDERID_Desktop)) csidl = CSIDL_DESKTOPDIRECTORY;
+    else if (IsEqualGUID(id, FOLDERID_StartMenu)) csidl = CSIDL_STARTMENU;
+    else if (IsEqualGUID(id, FOLDERID_RoamingAppData)) csidl = CSIDL_APPDATA;
+    if (csidl < 0) return {};
+    wchar_t buf[MAX_PATH]{};
+    if (FAILED(SHGetFolderPathW(nullptr, csidl, nullptr, 0, buf))) return {};
+    return buf;
+#else
     PWSTR raw = nullptr;
     fs::path result;
     if (SUCCEEDED(SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, nullptr, &raw))) result = raw;
     CoTaskMemFree(raw);
     return result;
+#endif
 }
 
 bool iequals(std::wstring_view a, std::wstring_view b) {
@@ -253,6 +270,9 @@ std::vector<fs::path> uninstallNow(bool removeUserData) {
 
 // ---- --uninstall dialogs (TaskDialog from comctl32 v6, message boxes as the fallback) ----------------------
 
+// TaskDialogIndirect is a comctl32 v6 export and the TASKDIALOGCONFIG types are Vista+ SDK only; XP's shell has no
+// TaskDialog, so the message boxes below are the dialog there.
+#if !defined(ST_XP)
 using TaskDialogIndirectFn = HRESULT(WINAPI*)(const TASKDIALOGCONFIG*, int*, int*, BOOL*);
 
 // comctl32 v6 for this short-lived process: the exe's manifest does not ask for it, so a temporary activation
@@ -313,13 +333,16 @@ bool showTaskDialog(const Comctl6& cc, const TASKDIALOGCONFIG& c, int* button, B
     if (FAILED(hr)) ST_LOG_WARN("install", "TaskDialogIndirect failed (0x{:08X})", static_cast<unsigned>(hr));
     return SUCCEEDED(hr);
 }
+#endif
 
 void message(const std::wstring& text, bool error) {
+#if !defined(ST_XP)
     Comctl6 cc;
     TASKDIALOGCONFIG c = dialogConfig(text.c_str());
     if (error) c.pszMainIcon = TD_ERROR_ICON;
     c.dwCommonButtons = TDCBF_OK_BUTTON;
     if (showTaskDialog(cc, c, nullptr, nullptr)) return;
+#endif
     MessageBoxW(nullptr, text.c_str(), L"ShadeTube", MB_OK | (error ? MB_ICONERROR : MB_ICONINFORMATION));
 }
 
@@ -337,6 +360,7 @@ Choice confirmUninstall(const fs::path& dir, bool running, bool others) {
     if (others)
         content += std::wstring(L"\n\n") + tr(L"Ayarları da silmeyi seçersen başka bir klasörden açık olan ShadeTube da kapatılır.");
     const std::wstring instruction = tr(L"ShadeTube kaldırılsın mı?");
+#if !defined(ST_XP)
     Comctl6 cc;
     constexpr int kRemove = 100, kKeep = 101;
     const TASKDIALOG_BUTTON buttons[] = {{kRemove, tr(L"Uygulamayı kaldır")}, {kKeep, tr(L"Vazgeç")}};
@@ -349,6 +373,7 @@ Choice confirmUninstall(const fs::path& dir, bool running, bool others) {
     int button = 0;
     BOOL verified = FALSE;
     if (showTaskDialog(cc, c, &button, &verified)) return {button == kRemove, verified != FALSE};
+#endif
     if (MessageBoxW(nullptr, (instruction + L"\n\n" + content).c_str(), L"ShadeTube", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         return {};
     const bool data = MessageBoxW(nullptr,
@@ -427,7 +452,7 @@ std::vector<Instance> runningInstances() {
         std::vector<Instance> found;
     } search{instanceClass(), {}};
     EnumWindows(
-        [](HWND w, LPARAM param) -> BOOL {
+        [](HWND w, LPARAM param) ST_CALLBACK -> BOOL {
             auto& s = *reinterpret_cast<Search*>(param);
             wchar_t cls[128];
             if (!GetClassNameW(w, cls, 128) || s.cls != cls) return TRUE;
@@ -957,9 +982,11 @@ void unregisterAppIdentity() {
     std::error_code ec;
     fs::remove_all(shellDir(), ec);
     ComScope com;
+#if !defined(ST_XP)
     ComPtr<ICustomDestinationList> list;
     if (SUCCEEDED(CoCreateInstance(CLSID_DestinationList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&list))))
         list->DeleteList(appUserModelId().c_str());
+#endif
     ST_LOG_INFO("identity", "app identity removed ({})", toUtf8(appUserModelId()));
 }
 

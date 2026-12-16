@@ -66,7 +66,7 @@
 #include "audio/Platform.h"
 #include "core/Log.h"
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 #include "audio/WasapiOutput.h"
 
 #include <avrt.h>
@@ -94,7 +94,7 @@
 
 namespace st::audio {
 
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
 using Output = WasapiOutput;
 #else
 using Output = MiniaudioOutput;
@@ -216,7 +216,7 @@ private:
     void run() {
         plat::setThreadName("st-automix");
         plat::lowerThreadPriority();
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
         const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         const HRESULT mf = MFStartup(MF_VERSION, MFSTARTUP_LITE);
 #endif
@@ -238,7 +238,7 @@ private:
             }
             seconds = static_cast<double>(plat::tickMs() - t0) / 1000.0;
         }
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
         if (SUCCEEDED(mf)) MFShutdown();
         if (SUCCEEDED(co)) CoUninitialize();
 #endif
@@ -389,7 +389,12 @@ struct AudioEngine::Impl {
     // ---------------------------------------------------------------------------------------------
     void threadMain() {
         plat::setThreadName("st-audio-engine");
-#ifdef _WIN32
+#ifdef ST_XP
+        // XP has no MMCSS: the decode/render engine thread is raised itself so UI rendering and network work can't
+        // delay a block of samples.
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+#endif
+#if defined(_WIN32) && !defined(ST_XP)
         const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         const HRESULT mf = MFStartup(MF_VERSION, MFSTARTUP_LITE);
         if (FAILED(mf)) ST_LOG_ERROR("audio", "MFStartup failed (hr=0x{:08X})", static_cast<uint32_t>(mf));
@@ -437,7 +442,7 @@ struct AudioEngine::Impl {
             audibleBuffer.reset();
             audibleLive.reset();
         }
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(ST_XP)
         if (mmcss) AvRevertMmThreadCharacteristics(mmcss);
         if (SUCCEEDED(mf)) MFShutdown();
         if (SUCCEEDED(co)) CoUninitialize();

@@ -8,6 +8,7 @@
 #include "app/SettingsWidgets.h"
 #include "app/Features.h"
 #include "audio/AudioEngine.h"
+#include "core/CallbackConv.h"
 #include "core/Async.h"
 #include "core/I18n.h"
 #include "core/Utf.h"
@@ -397,7 +398,7 @@ public:
         text_.setOptions(wrap);
         instance_ = this;   // the newest one (a rebuilt page replaces the old row)
         ++count_;
-        if (!timer_) timer_ = SetTimer(nullptr, 0, 500, [](HWND, UINT, UINT_PTR, DWORD) {
+        if (!timer_) timer_ = SetTimer(nullptr, 0, 500, [](HWND, UINT, UINT_PTR, DWORD) ST_CALLBACK {
             if (instance_) instance_->refresh();
         });
         refresh();

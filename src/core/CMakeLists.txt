@@ -21,7 +21,24 @@ add_library(st_core STATIC
     ThreadPool.cpp ThreadPool.h
     Utf.h
 )
-if(WIN32)
+if(WIN32 AND ST_XP)
+    add_library(st_xp_shims STATIC xp_shims.c xp_shims_user32.c xp_shims_nls.c xp_shims_norm.c xp_shims_reg.c xp_shims_imports.c XpCompat.h)
+    target_compile_definitions(st_xp_shims PRIVATE _WIN32_WINNT=0x0501 WINVER=0x0501)
+    target_sources(st_core PRIVATE
+        CaBundle_xp.cpp CaBundle_xp.h
+        CrashHandler_win.cpp
+        Dispatcher_win.cpp
+        Http_linux.cpp
+        MemoryStats_win.cpp
+        Paths_win.cpp
+        Proxy_xp.cpp
+        Resources_win.cpp
+        Secret_win.cpp
+        Utf_win.cpp
+    )
+    target_link_libraries(st_core PUBLIC st_options st_xp_shims YoutubeExplode::YoutubeExplode CURL::libcurl OpenSSL::SSL OpenSSL::Crypto ZLIB::ZLIB
+                          PRIVATE dbghelp psapi ws2_32 iphlpapi crypt32 shlwapi)
+elseif(WIN32)
     target_sources(st_core PRIVATE
         CrashHandler_win.cpp
         Dispatcher_win.cpp
