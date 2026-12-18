@@ -115,7 +115,11 @@ uintptr_t tcpConnect(const std::string& host, uint16_t port, int timeoutMs, std:
     addrinfo* res = nullptr;
     if (getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res) != 0 || !res)
         return fail("cannot resolve " + host);
+#ifdef ST_XP
+    SOCKET s = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, 0);   // no WSA_FLAG_NO_HANDLE_INHERIT on XP
+#else
     SOCKET s = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+#endif
     if (s == INVALID_SOCKET) {
         freeaddrinfo(res);
         return fail("socket() failed");

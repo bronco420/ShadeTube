@@ -117,7 +117,11 @@ bool MediaServer::start(const std::string& bindIp, uint16_t port, const std::str
         return false;
     };
 #ifdef _WIN32
+#ifdef ST_XP
+    SOCKET s = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, 0);   // no WSA_FLAG_NO_HANDLE_INHERIT on XP
+#else
     SOCKET s = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+#endif
     if (s == INVALID_SOCKET) return fail("socket() failed");
     BOOL excl = TRUE;
     setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&excl), sizeof excl);

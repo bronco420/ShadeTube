@@ -130,10 +130,17 @@ std::vector<LanAddress> lanAddresses() {
     ULONG rc = ERROR_BUFFER_OVERFLOW;
     for (int attempt = 0; attempt < 3 && rc == ERROR_BUFFER_OVERFLOW; ++attempt) {
         buf.resize(size);
+#ifdef ST_XP
+        // XP's GetAdaptersAddresses has no GAA_FLAG_INCLUDE_GATEWAYS (Vista+): the default route is
+        // found in the IPv4 forwarding table instead (adapterHasGateway below).
+        rc = GetAdaptersAddresses(AF_INET, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                                  nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data()), &size);
+#else
         rc = GetAdaptersAddresses(AF_INET,
                                   GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER |
                                       GAA_FLAG_INCLUDE_GATEWAYS,
                                   nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data()), &size);
+#endif
     }
     if (rc != NO_ERROR) {
         ST_LOG_WARN(kTag, "GetAdaptersAddresses failed: {}", rc);
@@ -314,7 +321,12 @@ bool Server::start(const Options& options, std::string* error, bool* inUse) {
         const int port = opt_.port + i;
         if (port > 65535) break;
 #ifdef _WIN32
+#ifdef ST_XP
+        // WSA_FLAG_NO_HANDLE_INHERIT is Windows 7 SP1+: WSASocketW rejects it on XP (WSAEINVAL).
+        SOCKET s = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, 0);
+#else
         SOCKET s = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+#endif
         if (s == INVALID_SOCKET) return failWith("socket() failed: " + std::to_string(WSAGetLastError()));
         BOOL exclusive = TRUE;
         setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&exclusive), sizeof exclusive);
@@ -346,7 +358,11 @@ bool Server::start(const Options& options, std::string* error, bool* inUse) {
 
     // The wake-up socket: datagrams to itself on 127.0.0.1.
 #ifdef _WIN32
+#ifdef ST_XP
+    SOCKET ws = WSASocketW(AF_INET, SOCK_DGRAM, IPPROTO_UDP, nullptr, 0, 0);   // no WSA_FLAG_NO_HANDLE_INHERIT on XP
+#else
     SOCKET ws = WSASocketW(AF_INET, SOCK_DGRAM, IPPROTO_UDP, nullptr, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
+#endif
 #else
     SOCKET ws = ::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_UDP);
 #endif
