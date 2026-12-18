@@ -249,8 +249,6 @@ std::vector<LanAddress> lanAddresses() {
 struct Server::Shared {
     std::mutex mu;
     bool alive = true;
-    SOCKET wake = INVALID_SOCKET;
-    sockaddr_in wakeAddr{};
     std::vector<std::pair<uint64_t, Response>> replies;
     std::vector<std::pair<std::string, std::string>> events;   // pending broadcasts, one per name (newest data)
     std::vector<std::pair<std::string, std::string>> directed;   // pending sendTo(): device id, SSE frame (in order)
@@ -258,10 +256,8 @@ struct Server::Shared {
     std::vector<std::pair<std::string, std::string>> latest;   // newest data per event name
     std::vector<std::string> streamDevices;
 
-    void poke() {   // caller holds no lock; sending to a closed socket just fails
-        const char b = 1;
-        sendto(wake, &b, 1, 0, reinterpret_cast<const sockaddr*>(&wakeAddr), sizeof wakeAddr);
-    }
+    // The server thread polls with a capped timeout, so it sees new work by itself; nothing to do here.
+    void poke() {}
 };
 
 struct Server::Conn {
@@ -296,8 +292,7 @@ bool Server::start(const Options& options, std::string* error, bool* inUse) {
         if (error) *error = why;
         ST_LOG_WARN(kTag, "{}", why);
         if (listen_ != ~uintptr_t(0)) closesocket(sock(listen_));
-        if (wake_ != ~uintptr_t(0)) closesocket(sock(wake_));
-        listen_ = wake_ = ~uintptr_t(0);
+        listen_ = ~uintptr_t(0);
 #ifdef _WIN32
         if (wsa_) WSACleanup();
 #endif
@@ -356,33 +351,7 @@ bool Server::start(const Options& options, std::string* error, bool* inUse) {
     }
     listen_ = static_cast<uintptr_t>(ls);
 
-    // The wake-up socket: datagrams to itself on 127.0.0.1.
-#ifdef _WIN32
-#ifdef ST_XP
-    SOCKET ws = WSASocketW(AF_INET, SOCK_DGRAM, IPPROTO_UDP, nullptr, 0, 0);   // no WSA_FLAG_NO_HANDLE_INHERIT on XP
-#else
-    SOCKET ws = WSASocketW(AF_INET, SOCK_DGRAM, IPPROTO_UDP, nullptr, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
-#endif
-#else
-    SOCKET ws = ::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_UDP);
-#endif
-    if (ws == INVALID_SOCKET) return failWith("wake socket failed: " + std::to_string(WSAGetLastError()));
-    wake_ = static_cast<uintptr_t>(ws);
-    sockaddr_in wa{};
-    wa.sin_family = AF_INET;
-    wa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-#ifdef _WIN32
-    int waLen = sizeof wa;
-#else
-    socklen_t waLen = sizeof wa;
-#endif
-    if (bind(ws, reinterpret_cast<const sockaddr*>(&wa), sizeof wa) != 0 ||
-        getsockname(ws, reinterpret_cast<sockaddr*>(&wa), &waLen) != 0 || !setNonBlocking(ws))
-        return failWith("wake socket bind failed: " + std::to_string(WSAGetLastError()));
-
     shared_ = std::make_shared<Shared>();
-    shared_->wake = ws;
-    shared_->wakeAddr = wa;
     port_ = bound;
     running_ = true;
     thread_ = std::thread([this] { run(); });
@@ -406,9 +375,7 @@ void Server::stop() {
         if (c->s != INVALID_SOCKET) closesocket(c->s);
     conns_.clear();
     closesocket(sock(listen_));
-    closesocket(sock(wake_));
-    listen_ = wake_ = ~uintptr_t(0);
-    shared_->wake = INVALID_SOCKET;
+    listen_ = ~uintptr_t(0);
     port_ = 0;
     streams_ = 0;
 #ifdef _WIN32
@@ -656,7 +623,6 @@ void Server::run() {
         int64_t now = steadyMs();
         // What to wait for, and for how long.
         fds.clear();
-        fds.push_back({sock(wake_), POLLRDNORM, 0});
         const bool accepting = conns_.size() < opt_.maxConnections;   // full: new phones wait in the backlog
         if (accepting) fds.push_back({sock(listen_), POLLRDNORM, 0});
         const size_t base = fds.size();   // fds[base + i] is conns_[i]
@@ -678,7 +644,11 @@ void Server::run() {
             else if (c->requestStart) deadline = std::min(deadline, c->requestStart + opt_.requestTimeoutMs);
             else deadline = std::min(deadline, c->lastActivity + opt_.idleTimeoutMs);
         }
-        const INT timeout = deadline == INT64_MAX ? -1 : static_cast<INT>(std::clamp<int64_t>(deadline - now, 0, 60'000));
+        // The poll is capped so the thread keeps servicing the outbox without a wake-up socket (a UDP self-wake
+        // deadlocks on Windows XP: sendto() from another thread blocks while this thread select()s the same socket).
+        constexpr int kPollCapMs = 250;
+        const INT timeout = deadline == INT64_MAX ? kPollCapMs
+                                                  : static_cast<INT>(std::clamp<int64_t>(deadline - now, 0, kPollCapMs));
         const int n = WSAPoll(fds.data(), static_cast<ULONG>(fds.size()), timeout);
         if (!running_) break;
         if (n == SOCKET_ERROR) {
@@ -688,14 +658,9 @@ void Server::run() {
         }
         now = steadyMs();
 
-        if (fds[0].revents & POLLRDNORM) {   // drain the wake-ups
-            char buf[64];
-            while (recv(sock(wake_), buf, sizeof buf, 0) > 0) {
-            }
-        }
         processOutbox(now);
 
-        if (accepting && (fds[1].revents & (POLLRDNORM | POLLERR))) {
+        if (accepting && (fds[0].revents & (POLLRDNORM | POLLERR))) {
             for (;;) {
                 sockaddr_in from{};
                 SockLen fromLen = sizeof from;

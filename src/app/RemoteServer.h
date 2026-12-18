@@ -1,13 +1,14 @@
 #pragma once
 // Phone remote control (app/RemoteControl): the LAN server and the adapter addresses the QR code can point at.
 //
-// One private thread runs everything: Winsock IPv4 (all interfaces by default), non-blocking sockets and WSAPoll, a
-// UDP socket on 127.0.0.1 to wake it. HTTP/1.1 with keep-alive and pipelining (one request at a time per
-// connection, in order), RemoteHttp's limits, timeouts for slow requests (408), idle connections and API answers that
-// never come (504), at most `maxConnections` connections and `maxStreams` event streams. Requests go to the Router;
-// its async answers and the app's broadcasts come back from any thread through a locked outbox. An event stream gets
-// the newest "state" / "queue" events at once, a ": ping" comment when it was quiet for a while and is closed when
-// the phone stops reading (backlog limit).
+// One private thread runs everything: Winsock IPv4 (all interfaces by default), non-blocking sockets and WSAPoll; it
+// wakes itself by capping the poll timeout (on Windows XP a UDP self-wake deadlocks: sendto() from another thread
+// blocks while the server thread select()s the same socket). HTTP/1.1 with keep-alive and pipelining (one request at
+// a time per connection, in order), RemoteHttp's limits, timeouts for slow requests (408), idle connections and API
+// answers that never come (504), at most `maxConnections` connections and `maxStreams` event streams. Requests go to
+// the Router; its async answers and the app's broadcasts come back from any thread through a locked outbox. An event
+// stream gets the newest "state" / "queue" events at once, a ": ping" comment when it was quiet for a while and is
+// closed when the phone stops reading (backlog limit).
 //
 // start() tries `port`, then the following ports, until one binds (SO_EXCLUSIVEADDRUSE: no other process can share
 // it); stop() closes everything and joins the thread. Thread-safe unless noted. Standalone (no app headers).
@@ -103,7 +104,6 @@ private:
     std::atomic<uint16_t> port_{0};
     std::atomic<size_t> streams_{0};
     uintptr_t listen_ = ~uintptr_t(0);
-    uintptr_t wake_ = ~uintptr_t(0);
     std::vector<std::unique_ptr<Conn>> conns_;   // server thread
     uint64_t nextId_ = 1;
     bool wsa_ = false;
